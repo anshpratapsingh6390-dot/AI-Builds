@@ -13,12 +13,21 @@ import { useLifeOS } from '../context/LifeOSContext';
 import {
   GoalHorizon,
   GoalProgressMethod,
+  GoalSyncMethod,
   GoalType,
   HabitFrequency,
   HabitTargetType,
   Priority,
 } from '../types';
-import { checkTimeOverlap, getTodayDateString, timeToMinutes } from '../utils/dateUtils';
+import {
+  addDays,
+  calculateScheduleDuration,
+  checkTimeOverlap,
+  formatDateIso,
+  getTodayDateString,
+  parseDate,
+  timeToMinutes,
+} from '../utils/dateUtils';
 
 export const QuickAddModal: React.FC = () => {
   const {
@@ -70,6 +79,8 @@ export const QuickAddModal: React.FC = () => {
   const [schedLinkedTask, setSchedLinkedTask] = useState('');
   const [schedLinkedHabit, setSchedLinkedHabit] = useState('');
   const [schedLinkedGoal, setSchedLinkedGoal] = useState('');
+  const [schedIncludeInWorkingTime, setSchedIncludeInWorkingTime] = useState(false);
+  const [schedEndsNextDay, setSchedEndsNextDay] = useState(false);
   const [overlapWarning, setOverlapWarning] = useState<string | null>(null);
 
   // Goal form state
@@ -84,6 +95,9 @@ export const QuickAddModal: React.FC = () => {
   const [goalTargetValue, setGoalTargetValue] = useState(60);
   const [goalUnit, setGoalUnit] = useState('hours');
   const [goalProgressMethod, setGoalProgressMethod] = useState<GoalProgressMethod>('automatic_time');
+  const [goalSyncMethod, setGoalSyncMethod] = useState<GoalSyncMethod>('daily_planner_name');
+  const [goalMatchName, setGoalMatchName] = useState('');
+  const [goalMatchTouched, setGoalMatchTouched] = useState(false);
 
   // Time form state
   const [timeTitle, setTimeTitle] = useState('');
@@ -96,19 +110,29 @@ export const QuickAddModal: React.FC = () => {
   const [timeLinkedGoal, setTimeLinkedGoal] = useState('');
 
   // Handle schedule time change with overlap check
-  const handleScheduleTimeChange = (start: string, end: string, date: string) => {
+  const handleScheduleTimeChange = (start: string, end: string, date: string, nextDayOverride?: boolean) => {
     setSchedStart(start);
     setSchedEnd(end);
     setSchedDate(date);
 
-    if (timeToMinutes(end) <= timeToMinutes(start)) {
-      setOverlapWarning('End time must be after start time.');
+    const isAutoNext =
+      nextDayOverride !== undefined
+        ? nextDayOverride
+        : Boolean(start && end && timeToMinutes(end) < timeToMinutes(start));
+    if (nextDayOverride === undefined) {
+      setSchedEndsNextDay(isAutoNext);
+    }
+
+    if (!isAutoNext && timeToMinutes(end) <= timeToMinutes(start)) {
+      setOverlapWarning('End time must be after start time, or enable overnight.');
       return;
     }
 
     // Check overlap with existing schedule blocks on that date
     const sameDayBlocks = scheduleBlocks.filter((b) => b.date === date && b.status !== 'cancelled');
-    const conflict = sameDayBlocks.find((b) => checkTimeOverlap(start, end, b.startTime, b.endTime));
+    const conflict = sameDayBlocks.find((b) =>
+      checkTimeOverlap(start, end, b.startTime, b.endTime, isAutoNext, b.endsNextDay)
+    );
     if (conflict) {
       setOverlapWarning(`Conflicts with existing block: "${conflict.title}" (${conflict.startTime} - ${conflict.endTime})`);
     } else {
@@ -174,7 +198,8 @@ export const QuickAddModal: React.FC = () => {
   const handleSubmitSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!schedTitle.trim()) return;
-    const plannedDuration = Math.max(15, timeToMinutes(schedEnd) - timeToMinutes(schedStart));
+    const isOvernight = Boolean(schedEndsNextDay || timeToMinutes(schedEnd) < timeToMinutes(schedStart));
+    const plannedDuration = calculateScheduleDuration(schedStart, schedEnd, isOvernight);
     await addScheduleBlock({
       title: schedTitle.trim(),
       date: schedDate,
@@ -185,17 +210,26 @@ export const QuickAddModal: React.FC = () => {
       category: schedCategory,
       priority: schedPriority,
       status: 'scheduled',
+      includeInWorkingTime: schedIncludeInWorkingTime,
+      endsNextDay: isOvernight,
+      endDate: isOvernight ? formatDateIso(addDays(parseDate(schedDate), 1)) : undefined,
       linkedTaskId: schedLinkedTask || undefined,
       linkedHabitId: schedLinkedHabit || undefined,
       linkedGoalId: schedLinkedGoal || undefined,
     });
     setSchedTitle('');
+    setSchedLinkedTask('');
+    setSchedLinkedGoal('');
+    setSchedIncludeInWorkingTime(false);
+    setSchedEndsNextDay(false);
     handleClose();
   };
 
   const handleSubmitGoal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!goalTitle.trim()) return;
+    const todayStr = getTodayDateString();
+    const cleanedMatch = goalMatchName.trim().replace(/\s+/g, ' ');
     await addGoal({
       title: goalTitle.trim(),
       description: goalDesc.trim(),
@@ -209,13 +243,18 @@ export const QuickAddModal: React.FC = () => {
       currentValue: 0,
       unit: goalUnit,
       progressMethod: goalProgressMethod,
-      linkedCategories: [goalCategory],
+      syncMethod: goalSyncMethod,
+      enablePlannerNameSync: goalSyncMethod === 'daily_planner_name',
+      matchingTaskNames: goalSyncMethod === 'daily_planner_name' && cleanedMatch ? [cleanedMatch] : [],
+      linkedCategories: goalSyncMethod === 'category' ? [goalCategory] : [],
       linkedHabitIds: [],
       linkedTaskIds: [],
-      status: 'in_progress',
+      status: goalStartDate && todayStr < goalStartDate ? 'upcoming' : 'active',
     });
     setGoalTitle('');
     setGoalDesc('');
+    setGoalMatchName('');
+    setGoalMatchTouched(false);
     handleClose();
   };
 
@@ -240,7 +279,7 @@ export const QuickAddModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
       <div
         className="w-full max-w-xl bg-neutral-900 border border-neutral-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
         role="dialog"
@@ -663,27 +702,95 @@ export const QuickAddModal: React.FC = () => {
                 </div>
               </div>
 
-              <div className="p-3 rounded-xl bg-neutral-950/80 border border-neutral-800 space-y-2">
-                <span className="text-xs font-semibold text-indigo-400">Link Existing Task (Optional)</span>
-                <select
-                  value={schedLinkedTask}
-                  onChange={(e) => {
-                    setSchedLinkedTask(e.target.value);
-                    const t = tasks.find((item) => item.id === e.target.value);
-                    if (t && !schedTitle) {
-                      setSchedTitle(t.title);
-                      setSchedCategory(t.category);
-                    }
-                  }}
-                  className="w-full px-3 py-2 rounded-lg bg-neutral-900 border border-neutral-800 text-neutral-200 text-xs"
-                >
-                  <option value="">None (Custom Activity)</option>
-                  {tasks.filter((t) => t.status !== 'completed').map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.title} ({t.category})
-                    </option>
-                  ))}
-                </select>
+              {/* Overnight option & Working Time toggle */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="flex items-center gap-2.5 p-3 rounded-xl bg-neutral-950/80 border border-neutral-800 hover:border-neutral-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={schedIncludeInWorkingTime}
+                    onChange={(e) => setSchedIncludeInWorkingTime(e.target.checked)}
+                    className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-neutral-700 bg-neutral-900 cursor-pointer"
+                  />
+                  <div className="text-xs">
+                    <span className="font-semibold text-neutral-100 block">Count toward Working Time</span>
+                    <span className="text-[10px] text-neutral-400">
+                      {schedIncludeInWorkingTime ? 'Counts toward working hours & linked goals' : 'Personal / non-working block'}
+                    </span>
+                  </div>
+                </label>
+
+                <label className="flex items-center gap-2.5 p-3 rounded-xl bg-neutral-950/80 border border-neutral-800 hover:border-neutral-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={schedEndsNextDay}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setSchedEndsNextDay(checked);
+                      handleScheduleTimeChange(schedStart, schedEnd, schedDate, checked);
+                    }}
+                    className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-neutral-700 bg-neutral-900 cursor-pointer"
+                  />
+                  <div className="text-xs">
+                    <span className="font-semibold text-neutral-100 block">Crosses midnight (+1d)</span>
+                    <span className="text-[10px] text-neutral-400">
+                      Duration:{' '}
+                      <span className="font-mono text-indigo-300">
+                        {calculateScheduleDuration(
+                          schedStart,
+                          schedEnd,
+                          schedEndsNextDay || timeToMinutes(schedEnd) < timeToMinutes(schedStart)
+                        )}{' '}
+                        min
+                      </span>
+                    </span>
+                  </div>
+                </label>
+              </div>
+
+              <div className="p-3 rounded-xl bg-neutral-950/80 border border-neutral-800 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-indigo-400">Link Existing Task (Optional)</label>
+                  <select
+                    value={schedLinkedTask}
+                    onChange={(e) => {
+                      setSchedLinkedTask(e.target.value);
+                      const t = tasks.find((item) => item.id === e.target.value);
+                      if (t) {
+                        if (!schedTitle) setSchedTitle(t.title);
+                        setSchedCategory(t.category);
+                        if (t.linkedGoalId && !schedLinkedGoal) {
+                          setSchedLinkedGoal(t.linkedGoalId);
+                        }
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-lg bg-neutral-900 border border-neutral-800 text-neutral-200 text-xs"
+                  >
+                    <option value="">None (Custom Activity)</option>
+                    {tasks.filter((t) => t.status !== 'completed').map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title} ({t.category})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-indigo-400">Link to Goal (Optional)</label>
+                  <select
+                    value={schedLinkedGoal}
+                    onChange={(e) => setSchedLinkedGoal(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-neutral-900 border border-neutral-800 text-neutral-200 text-xs"
+                  >
+                    <option value="">None (Stand-alone Activity)</option>
+                    {goals
+                      .filter((g) => !g.isArchived && g.status !== 'archived')
+                      .map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.title} ({g.horizon})
+                        </option>
+                      ))}
+                  </select>
+                </div>
               </div>
 
               <div className="flex justify-end gap-3 pt-2">
@@ -712,9 +819,15 @@ export const QuickAddModal: React.FC = () => {
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Complete 60 Hours of DSA Study"
+                  placeholder="e.g. JavaScript Project 1"
                   value={goalTitle}
-                  onChange={(e) => setGoalTitle(e.target.value)}
+                  onChange={(e) => {
+                    const nextTitle = e.target.value;
+                    setGoalTitle(nextTitle);
+                    if (!goalMatchTouched) {
+                      setGoalMatchName(nextTitle);
+                    }
+                  }}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-sm"
                 />
               </div>
@@ -835,6 +948,41 @@ export const QuickAddModal: React.FC = () => {
                     <option value="manual">Manual Progress</option>
                   </select>
                 </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-neutral-950/80 border border-indigo-500/25 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-indigo-300 mb-1">
+                    Synchronization Method
+                  </label>
+                  <select
+                    value={goalSyncMethod}
+                    onChange={(e) => setGoalSyncMethod(e.target.value as GoalSyncMethod)}
+                    className="w-full px-3 py-2 rounded-lg bg-neutral-900 border border-neutral-800 text-neutral-100 text-xs"
+                  >
+                    <option value="daily_planner_name">Daily Planner Task Name</option>
+                    <option value="manual_links">Manual Links Only</option>
+                    <option value="category">Category Fallback</option>
+                  </select>
+                </div>
+
+                {goalSyncMethod === 'daily_planner_name' && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-indigo-300 mb-1">
+                      Matching Daily Planner Task Name
+                    </label>
+                    <input
+                      type="text"
+                      value={goalMatchName}
+                      onChange={(e) => {
+                        setGoalMatchName(e.target.value);
+                        setGoalMatchTouched(true);
+                      }}
+                      placeholder="e.g. JavaScript Project 1"
+                      className="w-full px-3 py-2 rounded-lg bg-neutral-900 border border-neutral-800 text-neutral-100 text-xs"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="flex justify-end gap-3 pt-2">

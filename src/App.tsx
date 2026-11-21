@@ -22,10 +22,12 @@ import { DataSettingsView } from './views/DataSettingsView';
 import { WoliAIView } from './views/WoliAIView';
 import { FloatingAIAssistant } from './components/FloatingAIAssistant';
 
+import { Trophy, X as CloseIcon, ArrowRight } from 'lucide-react';
+
 function LifeOSContent() {
   const [currentView, setCurrentView] = useState<ViewType>('dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const { loading } = useLifeOS();
+  const { loading, recentGoalCompletionAlert, dismissGoalCompletionAlert } = useLifeOS();
 
   if (loading) {
     return (
@@ -40,6 +42,57 @@ function LifeOSContent() {
 
   return (
     <div className="flex h-screen bg-neutral-950 text-neutral-100 font-sans antialiased overflow-hidden selection:bg-indigo-600 selection:text-white">
+      {/* Global Automatic / Sync Goal Completion Banner */}
+      {recentGoalCompletionAlert && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-4 right-4 z-50 max-w-md w-[calc(100vw-2rem)] p-4 rounded-2xl bg-neutral-900 border border-emerald-500/50 shadow-2xl text-neutral-100 space-y-2.5"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-emerald-950 border border-emerald-500/40 flex items-center justify-center shrink-0">
+                <Trophy className="w-4.5 h-4.5 text-emerald-400" />
+              </div>
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                  Goal Achieved Automatically
+                </div>
+                <div className="text-sm font-bold text-neutral-100 leading-snug">
+                  {recentGoalCompletionAlert.goalTitle}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={dismissGoalCompletionAlert}
+              aria-label="Dismiss goal completion notification"
+              className="p-1 rounded-lg text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 transition-colors"
+            >
+              <CloseIcon className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 text-xs pt-1 border-t border-neutral-800">
+            <span className="font-mono text-emerald-300 font-semibold">
+              {recentGoalCompletionAlert.currentValue} / {recentGoalCompletionAlert.targetValue}{' '}
+              {recentGoalCompletionAlert.unit} (100% Completed)
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setCurrentView('goals');
+                dismissGoalCompletionAlert();
+              }}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition-colors shrink-0"
+            >
+              <span>View Goal</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Desktop & Mobile Sidebar */}
       <AppSidebar
         currentView={currentView}

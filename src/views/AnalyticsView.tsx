@@ -13,9 +13,12 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   HelpCircle,
+  Target,
+  Award,
 } from 'lucide-react';
 import { useLifeOS } from '../context/LifeOSContext';
 import {
+  calculateGoalProgress,
   calculateHabitCompletionRate,
   calculateProductivityScore,
   calculateScheduleAdherence,
@@ -48,6 +51,7 @@ export const AnalyticsView: React.FC = () => {
     scheduleBlocks,
     timeSessions,
     goals,
+    milestones,
     selectedDate,
     settings,
   } = useLifeOS();
@@ -172,6 +176,64 @@ export const AnalyticsView: React.FC = () => {
     ...weeklyDayData.map((d) => Math.max(d.trackedMinutes, d.plannedMinutes)),
     120
   );
+
+  // Live Goal Performance & Completion Analytics
+  const goalAnalytics = useMemo(() => {
+    const nonArchived = goals.filter((g) => !g.isArchived && g.status !== 'archived');
+    const items = nonArchived.map((g) => {
+      const progress = calculateGoalProgress(
+        g,
+        timeSessions,
+        tasks,
+        occurrences,
+        milestones,
+        scheduleBlocks,
+        selectedDate
+      );
+      const effectiveCompletionType =
+        progress.status === 'completed'
+          ? g.completionType ||
+            progress.completionType ||
+            (g.completedByAction ? 'manual' : 'automatic')
+          : undefined;
+
+      return {
+        goal: g,
+        progress,
+        effectiveCompletionType,
+      };
+    });
+
+    const completedItems = items.filter((item) => item.progress.status === 'completed');
+    const manualCompletedCount = completedItems.filter(
+      (item) => item.effectiveCompletionType === 'manual'
+    ).length;
+    const autoCompletedCount = completedItems.filter(
+      (item) => item.effectiveCompletionType === 'automatic'
+    ).length;
+    const activeCount = items.filter(
+      (item) => item.progress.status === 'active' || item.progress.status === 'in_progress'
+    ).length;
+    const failedCount = items.filter((item) => item.progress.status === 'failed').length;
+    const avgPercentage =
+      items.length > 0
+        ? Math.round(items.reduce((sum, item) => sum + item.progress.percentage, 0) / items.length)
+        : 0;
+    const completionRate =
+      items.length > 0 ? Math.round((completedItems.length / items.length) * 100) : 0;
+
+    return {
+      total: items.length,
+      completedItems,
+      manualCompletedCount,
+      autoCompletedCount,
+      activeCount,
+      failedCount,
+      avgPercentage,
+      completionRate,
+      allItems: items,
+    };
+  }, [goals, timeSessions, tasks, occurrences, milestones, scheduleBlocks, selectedDate]);
 
   return (
     <div className="space-y-6 pb-12 animate-in fade-in duration-200">
@@ -408,6 +470,92 @@ export const AnalyticsView: React.FC = () => {
             </div>
           )}
         </div>
+      </div>
+
+      {/* Goal Performance & Completion Breakdown */}
+      <div className="p-5 rounded-2xl bg-neutral-900/90 border border-neutral-800 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Target className="w-4 h-4 text-indigo-400" />
+            <div>
+              <h3 className="text-sm font-bold text-neutral-100">Goal Completion & Progress Intelligence</h3>
+              <p className="text-xs text-neutral-400">
+                Real measured progress across active, completed, and missed goals (never artificially inflated).
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 text-xs font-mono">
+            <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-semibold">
+              {goalAnalytics.completedItems.length}/{goalAnalytics.total} Completed ({goalAnalytics.completionRate}%)
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="p-3 rounded-xl bg-neutral-950/70 border border-neutral-850">
+            <span className="text-[10px] uppercase text-neutral-500 font-semibold block">Active Goals</span>
+            <span className="text-lg font-bold text-indigo-400 font-mono">{goalAnalytics.activeCount}</span>
+          </div>
+          <div className="p-3 rounded-xl bg-neutral-950/70 border border-neutral-850">
+            <span className="text-[10px] uppercase text-neutral-500 font-semibold block">Completed Goals</span>
+            <span className="text-lg font-bold text-emerald-400 font-mono">{goalAnalytics.completedItems.length}</span>
+            {goalAnalytics.completedItems.length > 0 && (
+              <span className="text-[10px] text-neutral-400 block">
+                {goalAnalytics.autoCompletedCount} auto • {goalAnalytics.manualCompletedCount} manual
+              </span>
+            )}
+          </div>
+          <div className="p-3 rounded-xl bg-neutral-950/70 border border-neutral-850">
+            <span className="text-[10px] uppercase text-neutral-500 font-semibold block">Failed Goals</span>
+            <span className="text-lg font-bold text-rose-400 font-mono">{goalAnalytics.failedCount}</span>
+          </div>
+          <div className="p-3 rounded-xl bg-neutral-950/70 border border-neutral-850">
+            <span className="text-[10px] uppercase text-neutral-500 font-semibold block">Avg Goal Progress</span>
+            <span className="text-lg font-bold text-sky-400 font-mono">{goalAnalytics.avgPercentage}%</span>
+          </div>
+        </div>
+
+        {goalAnalytics.completedItems.length > 0 && (
+          <div className="space-y-2 pt-2 border-t border-neutral-800/80">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-300 flex items-center gap-1.5">
+              <Award className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Completed Goals Breakdown ({goalAnalytics.completedItems.length})</span>
+            </h4>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {goalAnalytics.completedItems.map(({ goal, progress, effectiveCompletionType }) => (
+                <div
+                  key={goal.id}
+                  className="p-3 rounded-xl bg-neutral-950/70 border border-emerald-500/20 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-semibold text-neutral-100 truncate">{goal.title}</span>
+                      <span
+                        className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border ${
+                          effectiveCompletionType === 'manual'
+                            ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                            : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                        }`}
+                      >
+                        {effectiveCompletionType === 'manual' ? 'Manual' : 'Automatic'}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-neutral-400 font-mono mt-0.5">
+                      {goal.category} • {goal.horizon}
+                      {goal.completedAt && ` • ${new Date(goal.completedAt).toLocaleDateString()}`}
+                    </div>
+                  </div>
+                  <div className="text-right font-mono shrink-0">
+                    <div className="font-bold text-emerald-400">{progress.percentage}%</div>
+                    <div className="text-[10px] text-neutral-400">
+                      {progress.currentValue} / {goal.targetValue} {goal.unit}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Score Modal */}

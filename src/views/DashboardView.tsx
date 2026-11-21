@@ -141,6 +141,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
       .slice(0, 3);
   }, [goals, goalProgressMap]);
 
+  const completedGoalsCount = useMemo(() => {
+    return goals.filter((g) => {
+      if (g.isArchived || g.status === 'archived') return false;
+      const prog = goalProgressMap.get(g.id);
+      return (prog?.status || g.status) === 'completed';
+    }).length;
+  }, [goals, goalProgressMap]);
+
   // Rule-based insights
   const insights = generateDeterministicInsights({
     todayTasksCompleted: taskMetrics.completed,
@@ -693,6 +701,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
               <div className="flex items-center gap-2">
                 <Target className="w-4 h-4 text-indigo-400" />
                 <h3 className="text-base font-bold text-neutral-100">Key Goals</h3>
+                {completedGoalsCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('goals')}
+                    className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors cursor-pointer"
+                    title="View completed goals"
+                  >
+                    {completedGoalsCount} completed
+                  </button>
+                )}
               </div>
               <button
                 onClick={() => onNavigate('goals')}

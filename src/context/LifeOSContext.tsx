@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import confetti from 'canvas-confetti';
 import {
   ActiveTimerState,
@@ -19,6 +19,13 @@ import {
 } from '../types';
 import { db, DEFAULT_SETTINGS, initializeDatabase } from '../db';
 import { formatDateIso, getTodayDateString } from '../utils/dateUtils';
+import {
+  buildGoalActivityLinks,
+  calculateGoalProgress,
+  prepareGoalCompletionPatch,
+  prepareGoalReopenPatch,
+  reconcileGoalActivityLinks,
+} from '../utils/rules';
 
 interface LifeOSContextType {
   tasks: Task[];
@@ -75,6 +82,9 @@ interface LifeOSContextType {
   addGoal: (goal: Omit<Goal, 'id' | 'createdAt' | 'updatedAt'>) => Promise<string>;
   updateGoal: (id: string, updates: Partial<Goal>) => Promise<void>;
   deleteGoal: (id: string) => Promise<void>;
+  completeGoal: (id: string, notes?: string) => Promise<void>;
+  reopenGoal: (id: string) => Promise<void>;
+  syncGoalsWithActivities: () => Promise<{ updatedGoalsCount: number }>;
   retryGoal: (originalGoalId: string, options: { newDeadline: string; newTargetValue?: number; newStartDate?: string; newTitle?: string; carryForwardTaskIds?: string[]; carryForwardBlockIds?: string[] }) => Promise<string>;
   archiveGoal: (id: string) => Promise<void>;
   addMilestone: (milestone: Omit<GoalMilestone, 'id' | 'createdAt'>) => Promise<string>;
@@ -105,6 +115,18 @@ interface LifeOSContextType {
   // Global search query
   searchQuery: string;
   setSearchQuery: (query: string) => void;
+
+  // Global goal completion notification
+  recentGoalCompletionAlert: {
+    goalId: string;
+    goalTitle: string;
+    completionType: 'automatic' | 'manual';
+    currentValue: number;
+    targetValue: number;
+    unit: string;
+    completedAt: string;
+  } | null;
+  dismissGoalCompletionAlert: () => void;
 }
 
 const LifeOSContext = createContext<LifeOSContextType | null>(null);
@@ -135,6 +157,27 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Active Timer state
   const [activeTimer, setActiveTimer] = useState<ActiveTimerState | null>(null);
   const [timerElapsedSeconds, setTimerElapsedSeconds] = useState(0);
+
+  // Global Goal Completion Notification state
+  const [recentGoalCompletionAlert, setRecentGoalCompletionAlert] =
+    useState<LifeOSContextType['recentGoalCompletionAlert']>(null);
+  const dismissGoalCompletionAlert = useCallback(() => {
+    setRecentGoalCompletionAlert(null);
+  }, []);
+
+  // Sync guards for Dexie reactive hooks & auto-completion persistence
+  const internalMutationDepthRef = useRef(0);
+  const isReconcilingRef = useRef(false);
+  const externalRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const runInternalMutation = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
+    internalMutationDepthRef.current += 1;
+    try {
+      return await fn();
+    } finally {
+      internalMutationDepthRef.current = Math.max(0, internalMutationDepthRef.current - 1);
+    }
+  }, []);
 
   // Load database state
   const refreshAll = useCallback(async () => {
@@ -169,12 +212,97 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         db.settings.toArray(),
       ]);
 
+      // Persist automatic goal completions & automatic reversions idempotently
+      // (never turns failed/paused/archived goals into completed, never reverts manual completions)
+      let goalsSnapshot = g;
+      let newlyAutoCompletedAlert: LifeOSContextType['recentGoalCompletionAlert'] = null;
+      const autoRevertedIds = new Set<string>();
+
+      if (!isReconcilingRef.current && g.length > 0) {
+        isReconcilingRef.current = true;
+        try {
+          const todayStr = getTodayDateString();
+          const nowIso = new Date().toISOString();
+          const updatedGoals = [...g];
+          let changed = false;
+
+          for (let i = 0; i < updatedGoals.length; i++) {
+            const goal = updatedGoals[i];
+            if (goal.isArchived || goal.status === 'archived') {
+              continue;
+            }
+
+            // If automatically completed earlier, verify it still meets target; revert cleanly if reopened/edited downward
+            if (goal.status === 'completed') {
+              const isManual = goal.completedByAction === true || goal.completionType === 'manual';
+              if (isManual) continue;
+
+              const prog = calculateGoalProgress(goal, sessions, t, occ, m, sched, todayStr);
+              if (!prog.targetAchieved) {
+                const revertPatch: Partial<Goal> = {
+                  ...prepareGoalReopenPatch(goal, todayStr, nowIso),
+                  lastSyncedAt: nowIso,
+                };
+                await runInternalMutation(() => db.goals.update(goal.id, revertPatch));
+                updatedGoals[i] = { ...goal, ...revertPatch };
+                autoRevertedIds.add(goal.id);
+                changed = true;
+              }
+              continue;
+            }
+
+            if (goal.status === 'failed' || goal.status === 'paused') {
+              continue;
+            }
+
+            const prog = calculateGoalProgress(goal, sessions, t, occ, m, sched, todayStr);
+            if (prog.targetAchieved && prog.status === 'completed') {
+              const patch: Partial<Goal> = {
+                ...prepareGoalCompletionPatch(goal, prog, 'automatic', nowIso),
+                lastSyncedAt: nowIso,
+              };
+              await runInternalMutation(() => db.goals.update(goal.id, patch));
+              updatedGoals[i] = { ...goal, ...patch };
+              newlyAutoCompletedAlert = {
+                goalId: goal.id,
+                goalTitle: goal.title,
+                completionType: 'automatic',
+                currentValue: prog.currentValue,
+                targetValue: prog.targetValue,
+                unit: goal.unit,
+                completedAt: nowIso,
+              };
+              changed = true;
+            }
+          }
+
+          if (changed) {
+            goalsSnapshot = updatedGoals;
+          }
+        } finally {
+          isReconcilingRef.current = false;
+        }
+      }
+
+      if (newlyAutoCompletedAlert) {
+        setRecentGoalCompletionAlert(newlyAutoCompletedAlert);
+        try {
+          confetti({ particleCount: 55, spread: 70, origin: { y: 0.7 } });
+        } catch {
+          // ignore in non-browser
+        }
+      } else if (autoRevertedIds.size > 0) {
+        setRecentGoalCompletionAlert((prev) =>
+          prev && autoRevertedIds.has(prev.goalId) ? null : prev
+        );
+      }
+
       setTasks(t);
       setHabits(h);
       setOccurrences(occ);
       setScheduleBlocks(sched);
       setTimeSessions(sessions);
-      setGoals(g);
+      setGoals(goalsSnapshot);
       setMilestones(m);
       setDailyReviews(dRev);
       setWeeklyReviews(wRev);
@@ -193,13 +321,55 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [runInternalMutation]);
 
-  // Initialize DB on boot
+  // Initialize DB on boot & subscribe to external IndexedDB mutations without polling
   useEffect(() => {
+    let mounted = true;
     initializeDatabase().then(() => {
-      refreshAll();
+      if (mounted) refreshAll();
     });
+
+    const scheduleExternalRefresh = () => {
+      if (internalMutationDepthRef.current > 0 || isReconcilingRef.current) return;
+      if (externalRefreshTimerRef.current) {
+        clearTimeout(externalRefreshTimerRef.current);
+      }
+      externalRefreshTimerRef.current = setTimeout(() => {
+        if (mounted) refreshAll();
+      }, 80);
+    };
+
+    const watchedTables = [
+      db.scheduleBlocks,
+      db.tasks,
+      db.timeSessions,
+      db.goals,
+      db.habitOccurrences,
+      db.goalMilestones,
+    ];
+
+    const onCreate = () => scheduleExternalRefresh();
+    const onUpdate = () => scheduleExternalRefresh();
+    const onDelete = () => scheduleExternalRefresh();
+
+    watchedTables.forEach((tbl) => {
+      tbl.hook('creating', onCreate);
+      tbl.hook('updating', onUpdate);
+      tbl.hook('deleting', onDelete);
+    });
+
+    return () => {
+      mounted = false;
+      if (externalRefreshTimerRef.current) {
+        clearTimeout(externalRefreshTimerRef.current);
+      }
+      watchedTables.forEach((tbl) => {
+        tbl.hook('creating').unsubscribe(onCreate);
+        tbl.hook('updating').unsubscribe(onUpdate);
+        tbl.hook('deleting').unsubscribe(onDelete);
+      });
+    };
   }, [refreshAll]);
 
   // Timer Tick Engine based on Date.now() timestamp
@@ -409,10 +579,32 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       createdAt: now,
       updatedAt: now,
     };
-    await db.tasks.put(newTask);
+    await runInternalMutation(async () => {
+      await db.tasks.put(newTask);
+      if (newTask.linkedGoalId) {
+        const goal = await db.goals.get(newTask.linkedGoalId);
+        if (goal) {
+          const currentTaskIds = Array.isArray(goal.linkedTaskIds) ? goal.linkedTaskIds : [];
+          if (!currentTaskIds.includes(id)) {
+            const nextTaskIds = [...currentTaskIds, id];
+            await db.goals.update(goal.id, {
+              linkedTaskIds: nextTaskIds,
+              linkedActivityLinks: buildGoalActivityLinks(
+                goal.id,
+                goal.linkedScheduleBlockIds || [],
+                nextTaskIds,
+                goal.linkedActivityLinks,
+                now
+              ),
+              updatedAt: now,
+            });
+          }
+        }
+      }
+    });
     await refreshAll();
     return id;
-  }, [refreshAll]);
+  }, [refreshAll, runInternalMutation]);
 
   const updateTask = useCallback(async (id: string, updates: Partial<Task>) => {
     const current = await db.tasks.get(id);
@@ -431,54 +623,97 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       finalUpdates.completedAt = undefined;
     }
 
-    await db.tasks.update(id, finalUpdates);
+    await runInternalMutation(async () => {
+      await db.tasks.update(id, finalUpdates);
 
-    // Bidirectional sync with Goal.linkedTaskIds if linkedGoalId changed
-    if (updates.linkedGoalId !== undefined && updates.linkedGoalId !== current.linkedGoalId) {
-      if (current.linkedGoalId) {
-        const oldGoal = await db.goals.get(current.linkedGoalId);
-        if (oldGoal && Array.isArray(oldGoal.linkedTaskIds)) {
-          await db.goals.update(oldGoal.id, {
-            linkedTaskIds: oldGoal.linkedTaskIds.filter((tid) => tid !== id),
-            updatedAt: now,
-          });
-        }
-      }
-      if (updates.linkedGoalId) {
-        const newGoal = await db.goals.get(updates.linkedGoalId);
-        if (newGoal) {
-          const currentTaskIds = Array.isArray(newGoal.linkedTaskIds) ? newGoal.linkedTaskIds : [];
-          if (!currentTaskIds.includes(id)) {
-            await db.goals.update(newGoal.id, {
-              linkedTaskIds: [...currentTaskIds, id],
+      // Bidirectional sync with Goal.linkedTaskIds if linkedGoalId changed
+      if (updates.linkedGoalId !== undefined && updates.linkedGoalId !== current.linkedGoalId) {
+        if (current.linkedGoalId) {
+          const oldGoal = await db.goals.get(current.linkedGoalId);
+          if (oldGoal && Array.isArray(oldGoal.linkedTaskIds)) {
+            const nextTaskIds = oldGoal.linkedTaskIds.filter((tid) => tid !== id);
+            await db.goals.update(oldGoal.id, {
+              linkedTaskIds: nextTaskIds,
+              linkedActivityLinks: buildGoalActivityLinks(
+                oldGoal.id,
+                oldGoal.linkedScheduleBlockIds || [],
+                nextTaskIds,
+                oldGoal.linkedActivityLinks,
+                now
+              ),
               updatedAt: now,
             });
           }
         }
+        if (updates.linkedGoalId) {
+          const newGoal = await db.goals.get(updates.linkedGoalId);
+          if (newGoal) {
+            const currentTaskIds = Array.isArray(newGoal.linkedTaskIds) ? newGoal.linkedTaskIds : [];
+            if (!currentTaskIds.includes(id)) {
+              const nextTaskIds = [...currentTaskIds, id];
+              await db.goals.update(newGoal.id, {
+                linkedTaskIds: nextTaskIds,
+                linkedActivityLinks: buildGoalActivityLinks(
+                  newGoal.id,
+                  newGoal.linkedScheduleBlockIds || [],
+                  nextTaskIds,
+                  newGoal.linkedActivityLinks,
+                  now
+                ),
+                updatedAt: now,
+              });
+            }
+          }
+        }
       }
-    }
 
-    // If linked to a schedule block, update schedule block status
-    const linkedBlock = await db.scheduleBlocks.where('linkedTaskId').equals(id).first();
-    if (linkedBlock && updates.status) {
-      const blockStatus = updates.status === 'completed' ? 'completed' : updates.status === 'in_progress' ? 'in_progress' : 'scheduled';
-      await db.scheduleBlocks.update(linkedBlock.id, { status: blockStatus, updatedAt: now });
-    }
+      // If linked to a schedule block, update schedule block status
+      const linkedBlock = await db.scheduleBlocks.where('linkedTaskId').equals(id).first();
+      if (linkedBlock && updates.status) {
+        const blockStatus = updates.status === 'completed' ? 'completed' : updates.status === 'in_progress' ? 'in_progress' : 'scheduled';
+        await db.scheduleBlocks.update(linkedBlock.id, { status: blockStatus, updatedAt: now });
+      }
+    });
 
     await refreshAll();
-  }, [refreshAll]);
+  }, [refreshAll, runInternalMutation]);
 
   const deleteTask = useCallback(async (id: string) => {
-    const linkedBlock = await db.scheduleBlocks.where('linkedTaskId').equals(id).first();
-    if (linkedBlock) {
-      await db.scheduleBlocks.update(linkedBlock.id, {
-        linkedTaskId: undefined,
-        updatedAt: new Date().toISOString(),
-      });
-    }
-    await db.tasks.delete(id);
+    const now = new Date().toISOString();
+    await runInternalMutation(async () => {
+      const linkedBlocks = await db.scheduleBlocks.where('linkedTaskId').equals(id).toArray();
+      for (const linkedBlock of linkedBlocks) {
+        await db.scheduleBlocks.update(linkedBlock.id, {
+          linkedTaskId: undefined,
+          updatedAt: now,
+        });
+      }
+
+      // Clean dangling references from goals cleanly
+      const allGoals = await db.goals.toArray();
+      for (const g of allGoals) {
+        const hasTaskLink = Array.isArray(g.linkedTaskIds) && g.linkedTaskIds.includes(id);
+        const hasActivityLink = Array.isArray(g.linkedActivityLinks) && g.linkedActivityLinks.some((l) => l.sourceType === 'task' && l.activityId === id);
+        if (hasTaskLink || hasActivityLink) {
+          const nextTaskIds = (g.linkedTaskIds || []).filter((tid) => tid !== id);
+          await db.goals.update(g.id, {
+            linkedTaskIds: nextTaskIds,
+            linkedActivityLinks: buildGoalActivityLinks(
+              g.id,
+              g.linkedScheduleBlockIds || [],
+              nextTaskIds,
+              g.linkedActivityLinks,
+              now
+            ),
+            updatedAt: now,
+          });
+        }
+      }
+
+      await db.tasks.delete(id);
+    });
     await refreshAll();
-  }, [refreshAll]);
+  }, [refreshAll, runInternalMutation]);
 
   const toggleTaskStatus = useCallback(async (id: string) => {
     const task = await db.tasks.get(id);
@@ -596,110 +831,225 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       createdAt: now,
       updatedAt: now,
     };
-    await db.scheduleBlocks.put(newBlock);
+    await runInternalMutation(async () => {
+      await db.scheduleBlocks.put(newBlock);
+      if (newBlock.linkedGoalId) {
+        const goal = await db.goals.get(newBlock.linkedGoalId);
+        if (goal) {
+          const currentBlockIds = Array.isArray(goal.linkedScheduleBlockIds) ? goal.linkedScheduleBlockIds : [];
+          if (!currentBlockIds.includes(id)) {
+            const nextBlockIds = [...currentBlockIds, id];
+            await db.goals.update(goal.id, {
+              linkedScheduleBlockIds: nextBlockIds,
+              linkedActivityLinks: buildGoalActivityLinks(
+                goal.id,
+                nextBlockIds,
+                goal.linkedTaskIds || [],
+                goal.linkedActivityLinks,
+                now
+              ),
+              updatedAt: now,
+            });
+          }
+        }
+      }
+    });
     await refreshAll();
     return id;
-  }, [refreshAll]);
+  }, [refreshAll, runInternalMutation]);
 
   const updateScheduleBlock = useCallback(async (id: string, updates: Partial<ScheduleBlock>) => {
     const block = await db.scheduleBlocks.get(id);
     const now = new Date().toISOString();
-    await db.scheduleBlocks.update(id, { ...updates, updatedAt: now });
 
-    const linkedTaskId = updates.linkedTaskId !== undefined ? updates.linkedTaskId : block?.linkedTaskId;
-    if (linkedTaskId) {
-      const task = await db.tasks.get(linkedTaskId);
-      if (task) {
-        const taskUpdates: Partial<Task> = { updatedAt: now };
-        if (updates.status === 'completed') {
-          taskUpdates.status = 'completed';
-          taskUpdates.completedAt = now;
-          const actualMins = updates.actualDuration !== undefined && updates.actualDuration > 0
-            ? updates.actualDuration
-            : (block?.plannedDuration || 0);
-          if (actualMins > 0) {
-            taskUpdates.actualDuration = Math.max(task.actualDuration || 0, actualMins);
-          }
-        } else if (updates.status === 'scheduled') {
-          if (updates.actualDuration === 0) {
-            taskUpdates.status = 'not_started';
-            taskUpdates.completedAt = undefined;
-            taskUpdates.actualDuration = 0;
+    await runInternalMutation(async () => {
+      await db.scheduleBlocks.update(id, { ...updates, updatedAt: now });
+
+      // Bidirectional sync with Goal.linkedScheduleBlockIds if linkedGoalId changed
+      if (updates.linkedGoalId !== undefined && updates.linkedGoalId !== block?.linkedGoalId) {
+        if (block?.linkedGoalId) {
+          const oldGoal = await db.goals.get(block.linkedGoalId);
+          if (oldGoal && Array.isArray(oldGoal.linkedScheduleBlockIds)) {
+            const nextBlockIds = oldGoal.linkedScheduleBlockIds.filter((bid) => bid !== id);
+            await db.goals.update(oldGoal.id, {
+              linkedScheduleBlockIds: nextBlockIds,
+              linkedActivityLinks: buildGoalActivityLinks(
+                oldGoal.id,
+                nextBlockIds,
+                oldGoal.linkedTaskIds || [],
+                oldGoal.linkedActivityLinks,
+                now
+              ),
+              updatedAt: now,
+            });
           }
         }
-        await db.tasks.update(linkedTaskId, taskUpdates);
+        if (updates.linkedGoalId) {
+          const newGoal = await db.goals.get(updates.linkedGoalId);
+          if (newGoal) {
+            const currentBlockIds = Array.isArray(newGoal.linkedScheduleBlockIds) ? newGoal.linkedScheduleBlockIds : [];
+            if (!currentBlockIds.includes(id)) {
+              const nextBlockIds = [...currentBlockIds, id];
+              await db.goals.update(newGoal.id, {
+                linkedScheduleBlockIds: nextBlockIds,
+                linkedActivityLinks: buildGoalActivityLinks(
+                  newGoal.id,
+                  nextBlockIds,
+                  newGoal.linkedTaskIds || [],
+                  newGoal.linkedActivityLinks,
+                  now
+                ),
+                updatedAt: now,
+              });
+            }
+          }
+        }
       }
-    }
+
+      const linkedTaskId = updates.linkedTaskId !== undefined ? updates.linkedTaskId : block?.linkedTaskId;
+      if (linkedTaskId) {
+        const task = await db.tasks.get(linkedTaskId);
+        if (task) {
+          const taskUpdates: Partial<Task> = { updatedAt: now };
+          if (updates.status === 'completed') {
+            taskUpdates.status = 'completed';
+            taskUpdates.completedAt = now;
+          } else if (updates.status === 'scheduled' && updates.actualDuration === 0) {
+            taskUpdates.status = 'not_started';
+            taskUpdates.completedAt = undefined;
+          }
+          await db.tasks.update(linkedTaskId, taskUpdates);
+
+          // Recalculate authoritative actualDuration from all timeSessions + completed blocks
+          if (updates.actualDuration !== undefined || updates.status !== undefined) {
+            await recalculateTaskActualDuration(linkedTaskId);
+          }
+        }
+      }
+    });
 
     await refreshAll();
-  }, [refreshAll]);
+  }, [refreshAll, runInternalMutation]);
 
   const deleteScheduleBlock = useCallback(async (id: string) => {
     const block = await db.scheduleBlocks.get(id);
     const now = new Date().toISOString();
-    if (block?.linkedTaskId) {
-      await db.tasks.update(block.linkedTaskId, {
-        scheduleBlockId: undefined,
-        updatedAt: now,
-      });
-    }
-    const allTasks = await db.tasks.toArray();
-    for (const t of allTasks) {
-      if (t.scheduleBlockId === id) {
-        await db.tasks.update(t.id, {
+
+    await runInternalMutation(async () => {
+      if (block?.linkedTaskId) {
+        await db.tasks.update(block.linkedTaskId, {
           scheduleBlockId: undefined,
           updatedAt: now,
         });
       }
-    }
-    await db.scheduleBlocks.delete(id);
+      const allTasks = await db.tasks.toArray();
+      for (const t of allTasks) {
+        if (t.scheduleBlockId === id) {
+          await db.tasks.update(t.id, {
+            scheduleBlockId: undefined,
+            updatedAt: now,
+          });
+        }
+      }
+
+      // Safely prune deleted block ID from referencing goals (preserves completionHistory)
+      const allGoals = await db.goals.toArray();
+      for (const g of allGoals) {
+        const hasBlockLink = Array.isArray(g.linkedScheduleBlockIds) && g.linkedScheduleBlockIds.includes(id);
+        const hasActivityLink = Array.isArray(g.linkedActivityLinks) && g.linkedActivityLinks.some((l) => l.sourceType === 'planner' && l.activityId === id);
+        if (hasBlockLink || hasActivityLink) {
+          const nextBlockIds = (g.linkedScheduleBlockIds || []).filter((bid) => bid !== id);
+          await db.goals.update(g.id, {
+            linkedScheduleBlockIds: nextBlockIds,
+            linkedActivityLinks: buildGoalActivityLinks(
+              g.id,
+              nextBlockIds,
+              g.linkedTaskIds || [],
+              g.linkedActivityLinks,
+              now
+            ),
+            updatedAt: now,
+          });
+        }
+      }
+
+      await db.scheduleBlocks.delete(id);
+
+      if (block?.linkedTaskId) {
+        await recalculateTaskActualDuration(block.linkedTaskId);
+      }
+    });
+
     await refreshAll();
-  }, [refreshAll]);
+  }, [refreshAll, runInternalMutation]);
 
   const resetScheduleBlock = useCallback(async (id: string) => {
     const block = await db.scheduleBlocks.get(id);
     if (!block) return;
     const now = new Date().toISOString();
-    await db.scheduleBlocks.update(id, {
-      status: 'scheduled',
-      actualDuration: 0,
-      notes: '',
-      updatedAt: now,
-    });
-    if (block.linkedTaskId) {
-      await db.tasks.update(block.linkedTaskId, {
-        status: 'not_started',
-        completedAt: undefined,
+    await runInternalMutation(async () => {
+      await db.scheduleBlocks.update(id, {
+        status: 'scheduled',
         actualDuration: 0,
+        notes: '',
         updatedAt: now,
       });
-    }
+      if (block.linkedTaskId) {
+        await db.tasks.update(block.linkedTaskId, {
+          status: 'not_started',
+          completedAt: undefined,
+          actualDuration: 0,
+          updatedAt: now,
+        });
+      }
+    });
     await refreshAll();
-  }, [refreshAll]);
+  }, [refreshAll, runInternalMutation]);
 
   const clearScheduleBlocksForDate = useCallback(async (date: string) => {
     const blocks = await db.scheduleBlocks.where('date').equals(date).toArray();
+    const deletedIds = new Set(blocks.map((b) => b.id));
     const now = new Date().toISOString();
-    for (const b of blocks) {
-      if (b.linkedTaskId) {
-        await db.tasks.update(b.linkedTaskId, {
-          scheduleBlockId: undefined,
-          updatedAt: now,
-        });
+    await runInternalMutation(async () => {
+      for (const b of blocks) {
+        if (b.linkedTaskId) {
+          await db.tasks.update(b.linkedTaskId, {
+            scheduleBlockId: undefined,
+            updatedAt: now,
+          });
+        }
+        await db.scheduleBlocks.delete(b.id);
       }
-      await db.scheduleBlocks.delete(b.id);
-    }
-    const allTasks = await db.tasks.toArray();
-    for (const t of allTasks) {
-      if (blocks.some((b) => b.id === t.scheduleBlockId)) {
-        await db.tasks.update(t.id, {
-          scheduleBlockId: undefined,
-          updatedAt: now,
-        });
+      const allTasks = await db.tasks.toArray();
+      for (const t of allTasks) {
+        if (t.scheduleBlockId && deletedIds.has(t.scheduleBlockId)) {
+          await db.tasks.update(t.id, {
+            scheduleBlockId: undefined,
+            updatedAt: now,
+          });
+        }
       }
-    }
+      const allGoals = await db.goals.toArray();
+      for (const g of allGoals) {
+        const hadLink = (g.linkedScheduleBlockIds || []).some((bid) => deletedIds.has(bid));
+        if (hadLink) {
+          const nextBlockIds = (g.linkedScheduleBlockIds || []).filter((bid) => !deletedIds.has(bid));
+          await db.goals.update(g.id, {
+            linkedScheduleBlockIds: nextBlockIds,
+            linkedActivityLinks: buildGoalActivityLinks(
+              g.id,
+              nextBlockIds,
+              g.linkedTaskIds || [],
+              g.linkedActivityLinks,
+              now
+            ),
+            updatedAt: now,
+          });
+        }
+      }
+    });
     await refreshAll();
-  }, [refreshAll]);
+  }, [refreshAll, runInternalMutation]);
 
   const resetScheduleBlocksForDate = useCallback(async (date: string) => {
     const blocks = await db.scheduleBlocks.where('date').equals(date).toArray();
@@ -727,117 +1077,350 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const addGoal = useCallback(async (goalData: Omit<Goal, 'id' | 'createdAt' | 'updatedAt'>) => {
     const now = new Date().toISOString();
     const id = `goal-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+    const blockIds = Array.isArray(goalData.linkedScheduleBlockIds) ? goalData.linkedScheduleBlockIds : [];
+    const taskIds = Array.isArray(goalData.linkedTaskIds) ? goalData.linkedTaskIds : [];
+
     const newGoal: Goal = {
       ...goalData,
       id,
+      lastSyncedAt: now,
+      linkedActivityLinks: buildGoalActivityLinks(id, blockIds, taskIds, [], now),
       createdAt: now,
       updatedAt: now,
     };
-    await db.goals.put(newGoal);
 
-    // Bidirectional sync: set linkedGoalId on all linked tasks
-    if (Array.isArray(newGoal.linkedTaskIds) && newGoal.linkedTaskIds.length > 0) {
-      for (const taskId of newGoal.linkedTaskIds) {
+    await runInternalMutation(async () => {
+      await db.goals.put(newGoal);
+
+      // Bidirectional sync: set linkedGoalId on all linked tasks
+      for (const taskId of taskIds) {
         const t = await db.tasks.get(taskId);
         if (t && t.linkedGoalId && t.linkedGoalId !== id) {
           const oldGoal = await db.goals.get(t.linkedGoalId);
           if (oldGoal && Array.isArray(oldGoal.linkedTaskIds)) {
+            const nextTaskIds = oldGoal.linkedTaskIds.filter((tid) => tid !== taskId);
             await db.goals.update(oldGoal.id, {
-              linkedTaskIds: oldGoal.linkedTaskIds.filter((tid) => tid !== taskId),
+              linkedTaskIds: nextTaskIds,
+              linkedActivityLinks: buildGoalActivityLinks(
+                oldGoal.id,
+                oldGoal.linkedScheduleBlockIds || [],
+                nextTaskIds,
+                oldGoal.linkedActivityLinks,
+                now
+              ),
               updatedAt: now,
             });
           }
         }
         await db.tasks.update(taskId, { linkedGoalId: id, updatedAt: now });
       }
-    }
 
-    // Bidirectional sync: set linkedGoalId on all linked schedule blocks
-    if (Array.isArray(newGoal.linkedScheduleBlockIds) && newGoal.linkedScheduleBlockIds.length > 0) {
-      for (const blockId of newGoal.linkedScheduleBlockIds) {
-        await db.scheduleBlocks.update(blockId, { linkedGoalId: id, updatedAt: now });
-      }
-    }
-
-    await refreshAll();
-    return id;
-  }, [refreshAll]);
-
-  const updateGoal = useCallback(async (id: string, updates: Partial<Goal>) => {
-    const prevGoal = await db.goals.get(id);
-    const now = new Date().toISOString();
-    await db.goals.update(id, { ...updates, updatedAt: now });
-
-    // Bidirectional sync for task links if linkedTaskIds changed
-    if (updates.linkedTaskIds !== undefined) {
-      const prevTaskIds = new Set(prevGoal?.linkedTaskIds || []);
-      const nextTaskIds = new Set(updates.linkedTaskIds);
-
-      // Tasks removed from this goal
-      for (const prevId of prevTaskIds) {
-        if (!nextTaskIds.has(prevId)) {
-          const t = await db.tasks.get(prevId);
-          if (t && t.linkedGoalId === id) {
-            await db.tasks.update(prevId, { linkedGoalId: undefined, updatedAt: now });
-          }
-        }
-      }
-
-      // Tasks newly added to this goal (handle moving from another goal)
-      for (const nextId of nextTaskIds) {
-        const t = await db.tasks.get(nextId);
-        if (t && t.linkedGoalId && t.linkedGoalId !== id) {
-          const oldGoal = await db.goals.get(t.linkedGoalId);
-          if (oldGoal && Array.isArray(oldGoal.linkedTaskIds)) {
+      // Bidirectional sync: set linkedGoalId on all linked schedule blocks
+      for (const blockId of blockIds) {
+        const b = await db.scheduleBlocks.get(blockId);
+        if (b && b.linkedGoalId && b.linkedGoalId !== id) {
+          const oldGoal = await db.goals.get(b.linkedGoalId);
+          if (oldGoal && Array.isArray(oldGoal.linkedScheduleBlockIds)) {
+            const nextBlockIds = oldGoal.linkedScheduleBlockIds.filter((bid) => bid !== blockId);
             await db.goals.update(oldGoal.id, {
-              linkedTaskIds: oldGoal.linkedTaskIds.filter((tid) => tid !== nextId),
+              linkedScheduleBlockIds: nextBlockIds,
+              linkedActivityLinks: buildGoalActivityLinks(
+                oldGoal.id,
+                nextBlockIds,
+                oldGoal.linkedTaskIds || [],
+                oldGoal.linkedActivityLinks,
+                now
+              ),
               updatedAt: now,
             });
           }
         }
-        await db.tasks.update(nextId, { linkedGoalId: id, updatedAt: now });
+        await db.scheduleBlocks.update(blockId, { linkedGoalId: id, updatedAt: now });
       }
+    });
+
+    await refreshAll();
+    return id;
+  }, [refreshAll, runInternalMutation]);
+
+  const updateGoal = useCallback(async (id: string, updates: Partial<Goal>) => {
+    const prevGoal = await db.goals.get(id);
+    if (!prevGoal) return;
+    const now = new Date().toISOString();
+
+    const finalBlockIds = updates.linkedScheduleBlockIds ?? prevGoal.linkedScheduleBlockIds ?? [];
+    const finalTaskIds = updates.linkedTaskIds ?? prevGoal.linkedTaskIds ?? [];
+
+    const finalUpdates: Partial<Goal> = {
+      ...updates,
+      lastSyncedAt: now,
+      linkedActivityLinks: buildGoalActivityLinks(
+        id,
+        finalBlockIds,
+        finalTaskIds,
+        updates.linkedActivityLinks ?? prevGoal.linkedActivityLinks,
+        now
+      ),
+      updatedAt: now,
+    };
+
+    // If a failed goal's deadline is extended to today or future, allow reviving it
+    const todayStr = getTodayDateString();
+    if (
+      prevGoal.status === 'failed' &&
+      updates.targetDate &&
+      updates.targetDate >= todayStr &&
+      (!updates.status || updates.status === 'failed')
+    ) {
+      const nextStart = updates.startDate ?? prevGoal.startDate;
+      finalUpdates.status = nextStart && todayStr < nextStart ? 'upcoming' : 'active';
     }
 
-    // Bidirectional sync for schedule block links if linkedScheduleBlockIds changed
-    if (updates.linkedScheduleBlockIds !== undefined) {
-      const prevBlockIds = new Set(prevGoal?.linkedScheduleBlockIds || []);
-      const nextBlockIds = new Set(updates.linkedScheduleBlockIds);
+    await runInternalMutation(async () => {
+      await db.goals.update(id, finalUpdates);
 
-      for (const prevId of prevBlockIds) {
-        if (!nextBlockIds.has(prevId)) {
-          const b = await db.scheduleBlocks.get(prevId);
-          if (b && b.linkedGoalId === id) {
-            await db.scheduleBlocks.update(prevId, { linkedGoalId: undefined, updatedAt: now });
+      // Bidirectional sync for task links if linkedTaskIds changed
+      if (updates.linkedTaskIds !== undefined) {
+        const prevTaskIds = new Set(prevGoal.linkedTaskIds || []);
+        const nextTaskIds = new Set(updates.linkedTaskIds);
+
+        for (const prevId of prevTaskIds) {
+          if (!nextTaskIds.has(prevId)) {
+            const t = await db.tasks.get(prevId);
+            if (t && t.linkedGoalId === id) {
+              await db.tasks.update(prevId, { linkedGoalId: undefined, updatedAt: now });
+            }
           }
+        }
+
+        for (const nextId of nextTaskIds) {
+          const t = await db.tasks.get(nextId);
+          if (t && t.linkedGoalId && t.linkedGoalId !== id) {
+            const oldGoal = await db.goals.get(t.linkedGoalId);
+            if (oldGoal && Array.isArray(oldGoal.linkedTaskIds)) {
+              const filtered = oldGoal.linkedTaskIds.filter((tid) => tid !== nextId);
+              await db.goals.update(oldGoal.id, {
+                linkedTaskIds: filtered,
+                linkedActivityLinks: buildGoalActivityLinks(
+                  oldGoal.id,
+                  oldGoal.linkedScheduleBlockIds || [],
+                  filtered,
+                  oldGoal.linkedActivityLinks,
+                  now
+                ),
+                updatedAt: now,
+              });
+            }
+          }
+          await db.tasks.update(nextId, { linkedGoalId: id, updatedAt: now });
         }
       }
 
-      for (const nextId of nextBlockIds) {
-        await db.scheduleBlocks.update(nextId, { linkedGoalId: id, updatedAt: now });
+      // Bidirectional sync for schedule block links if linkedScheduleBlockIds changed
+      if (updates.linkedScheduleBlockIds !== undefined) {
+        const prevBlockIds = new Set(prevGoal.linkedScheduleBlockIds || []);
+        const nextBlockIds = new Set(updates.linkedScheduleBlockIds);
+
+        for (const prevId of prevBlockIds) {
+          if (!nextBlockIds.has(prevId)) {
+            const b = await db.scheduleBlocks.get(prevId);
+            if (b && b.linkedGoalId === id) {
+              await db.scheduleBlocks.update(prevId, { linkedGoalId: undefined, updatedAt: now });
+            }
+          }
+        }
+
+        for (const nextId of nextBlockIds) {
+          const b = await db.scheduleBlocks.get(nextId);
+          if (b && b.linkedGoalId && b.linkedGoalId !== id) {
+            const oldGoal = await db.goals.get(b.linkedGoalId);
+            if (oldGoal && Array.isArray(oldGoal.linkedScheduleBlockIds)) {
+              const filtered = oldGoal.linkedScheduleBlockIds.filter((bid) => bid !== nextId);
+              await db.goals.update(oldGoal.id, {
+                linkedScheduleBlockIds: filtered,
+                linkedActivityLinks: buildGoalActivityLinks(
+                  oldGoal.id,
+                  filtered,
+                  oldGoal.linkedTaskIds || [],
+                  oldGoal.linkedActivityLinks,
+                  now
+                ),
+                updatedAt: now,
+              });
+            }
+          }
+          await db.scheduleBlocks.update(nextId, { linkedGoalId: id, updatedAt: now });
+        }
       }
-    }
+    });
 
     await refreshAll();
-  }, [refreshAll]);
+  }, [refreshAll, runInternalMutation]);
 
   const deleteGoal = useCallback(async (id: string) => {
     const now = new Date().toISOString();
-    // Unlink tasks that pointed to this goal
-    const linkedTasks = await db.tasks.where('linkedGoalId').equals(id).toArray();
-    for (const t of linkedTasks) {
-      await db.tasks.update(t.id, { linkedGoalId: undefined, updatedAt: now });
-    }
-    // Unlink schedule blocks that pointed to this goal
-    const linkedBlocks = await db.scheduleBlocks.where('linkedGoalId').equals(id).toArray();
-    for (const b of linkedBlocks) {
-      await db.scheduleBlocks.update(b.id, { linkedGoalId: undefined, updatedAt: now });
-    }
-    await db.goals.delete(id);
-    // Delete attached milestones
-    await db.goalMilestones.where('goalId').equals(id).delete();
+    await runInternalMutation(async () => {
+      const linkedTasks = await db.tasks.where('linkedGoalId').equals(id).toArray();
+      for (const t of linkedTasks) {
+        await db.tasks.update(t.id, { linkedGoalId: undefined, updatedAt: now });
+      }
+      const linkedBlocks = await db.scheduleBlocks.where('linkedGoalId').equals(id).toArray();
+      for (const b of linkedBlocks) {
+        await db.scheduleBlocks.update(b.id, { linkedGoalId: undefined, updatedAt: now });
+      }
+      await db.goals.delete(id);
+      await db.goalMilestones.where('goalId').equals(id).delete();
+    });
     await refreshAll();
-  }, [refreshAll]);
+  }, [refreshAll, runInternalMutation]);
+
+  const completeGoal = useCallback(async (id: string, notes?: string) => {
+    const goal = await db.goals.get(id);
+    if (!goal) return;
+
+    const [sessions, allTasks, occs, allMiles, allBlocks] = await Promise.all([
+      db.timeSessions.toArray(),
+      db.tasks.toArray(),
+      db.habitOccurrences.toArray(),
+      db.goalMilestones.toArray(),
+      db.scheduleBlocks.toArray(),
+    ]);
+
+    const todayStr = getTodayDateString();
+    const nowIso = new Date().toISOString();
+    const prog = calculateGoalProgress(goal, sessions, allTasks, occs, allMiles, allBlocks, todayStr);
+    const patch = prepareGoalCompletionPatch(goal, prog, 'manual', nowIso, notes);
+
+    await runInternalMutation(async () => {
+      await db.goals.update(id, patch);
+    });
+
+    try {
+      confetti({ particleCount: 55, spread: 70, origin: { y: 0.7 } });
+    } catch {
+      // ignore in non-browser
+    }
+
+    await refreshAll();
+  }, [refreshAll, runInternalMutation]);
+
+  const reopenGoal = useCallback(async (id: string) => {
+    const goal = await db.goals.get(id);
+    if (!goal) return;
+    const todayStr = getTodayDateString();
+    const nowIso = new Date().toISOString();
+    const patch = prepareGoalReopenPatch(goal, todayStr, nowIso);
+
+    await runInternalMutation(async () => {
+      await db.goals.update(id, patch);
+    });
+
+    await refreshAll();
+  }, [refreshAll, runInternalMutation]);
+
+  const syncGoalsWithActivities = useCallback(async (): Promise<{ updatedGoalsCount: number }> => {
+    const [allGoals, allBlocks, allTasks, allSessions, allOccs, allMiles] = await Promise.all([
+      db.goals.toArray(),
+      db.scheduleBlocks.toArray(),
+      db.tasks.toArray(),
+      db.timeSessions.toArray(),
+      db.habitOccurrences.toArray(),
+      db.goalMilestones.toArray(),
+    ]);
+
+    const todayStr = getTodayDateString();
+    const nowIso = new Date().toISOString();
+    let updatedGoalsCount = 0;
+
+    await runInternalMutation(async () => {
+      for (const goal of allGoals) {
+        const res = reconcileGoalActivityLinks({
+          goal,
+          scheduleBlocks: allBlocks,
+          tasks: allTasks,
+          timeSessions: allSessions,
+          occurrences: allOccs,
+          milestones: allMiles,
+          referenceDateStr: todayStr,
+        });
+
+        const prevBlocks = goal.linkedScheduleBlockIds || [];
+        const prevTasks = goal.linkedTaskIds || [];
+        const blocksChanged =
+          prevBlocks.length !== res.reconciledBlockIds.length ||
+          res.reconciledBlockIds.some((bid) => !prevBlocks.includes(bid));
+        const tasksChanged =
+          prevTasks.length !== res.reconciledTaskIds.length ||
+          res.reconciledTaskIds.some((tid) => !prevTasks.includes(tid));
+
+        const isManualCompleted =
+          goal.status === 'completed' &&
+          (goal.completedByAction === true || goal.completionType === 'manual');
+
+        const shouldAutoComplete =
+          !goal.isArchived &&
+          goal.status !== 'archived' &&
+          goal.status !== 'completed' &&
+          goal.status !== 'failed' &&
+          goal.status !== 'paused' &&
+          res.progress.targetAchieved &&
+          res.progress.status === 'completed';
+
+        const shouldAutoRevert =
+          goal.status === 'completed' &&
+          !isManualCompleted &&
+          !res.progress.targetAchieved;
+
+        if (blocksChanged || tasksChanged || shouldAutoComplete || shouldAutoRevert || !goal.lastSyncedAt) {
+          const linkPatch: Partial<Goal> = {
+            linkedScheduleBlockIds: res.reconciledBlockIds,
+            linkedTaskIds: res.reconciledTaskIds,
+            linkedActivityLinks: buildGoalActivityLinks(
+              goal.id,
+              res.reconciledBlockIds,
+              res.reconciledTaskIds,
+              goal.linkedActivityLinks,
+              nowIso
+            ),
+            lastSyncedAt: nowIso,
+            updatedAt: nowIso,
+          };
+
+          const finalPatch = shouldAutoComplete
+            ? {
+                ...linkPatch,
+                ...prepareGoalCompletionPatch(goal, res.progress, 'automatic', nowIso),
+              }
+            : shouldAutoRevert
+            ? {
+                ...linkPatch,
+                ...prepareGoalReopenPatch(goal, todayStr, nowIso),
+              }
+            : linkPatch;
+
+          await db.goals.update(goal.id, finalPatch);
+          updatedGoalsCount++;
+        }
+
+        // Ensure linked activities carry matching linkedGoalId
+        for (const bid of res.reconciledBlockIds) {
+          const blk = allBlocks.find((b) => b.id === bid);
+          if (blk && !blk.linkedGoalId) {
+            await db.scheduleBlocks.update(bid, { linkedGoalId: goal.id, updatedAt: nowIso });
+          }
+        }
+        for (const tid of res.reconciledTaskIds) {
+          const tsk = allTasks.find((t) => t.id === tid);
+          if (tsk && !tsk.linkedGoalId) {
+            await db.tasks.update(tid, { linkedGoalId: goal.id, updatedAt: nowIso });
+          }
+        }
+      }
+    });
+
+    await refreshAll();
+    return { updatedGoalsCount };
+  }, [refreshAll, runInternalMutation]);
 
   const retryGoal = useCallback(async (
     originalGoalId: string,
@@ -857,13 +1440,8 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const today = getTodayDateString();
     const newId = `goal-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
 
-    // 1. Mark original goal as failed and record retry reference
-    await db.goals.update(originalGoalId, {
-      status: 'failed',
-      failedAt: original.failedAt || today,
-      retryGoalId: newId,
-      updatedAt: now,
-    });
+    const carryTaskIds = options.carryForwardTaskIds ? [...options.carryForwardTaskIds] : [...(original.linkedTaskIds || [])];
+    const carryBlockIds = options.carryForwardBlockIds ? [...options.carryForwardBlockIds] : [];
 
     // 2. Create the new goal attempt
     const newGoal: Goal = {
@@ -880,29 +1458,45 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       currentValue: 0,
       unit: original.unit,
       progressMethod: original.progressMethod,
+      syncMethod: original.syncMethod,
+      enablePlannerNameSync: original.enablePlannerNameSync,
+      matchingTaskNames: original.matchingTaskNames ? [...original.matchingTaskNames] : undefined,
+      lastSyncedAt: now,
       parentGoalId: original.parentGoalId,
       linkedCategories: [...(original.linkedCategories || [])],
       linkedHabitIds: [...(original.linkedHabitIds || [])],
-      linkedTaskIds: options.carryForwardTaskIds ? [...options.carryForwardTaskIds] : [...(original.linkedTaskIds || [])],
-      linkedScheduleBlockIds: options.carryForwardBlockIds ? [...options.carryForwardBlockIds] : [],
+      linkedTaskIds: carryTaskIds,
+      linkedScheduleBlockIds: carryBlockIds,
+      linkedActivityLinks: buildGoalActivityLinks(newId, carryBlockIds, carryTaskIds, [], now),
       status: 'active',
       retryOfGoalId: originalGoalId,
       createdAt: now,
       updatedAt: now,
     };
 
-    await db.goals.put(newGoal);
+    await runInternalMutation(async () => {
+      // 1. Mark original goal as failed and record retry reference
+      await db.goals.update(originalGoalId, {
+        status: 'failed',
+        failedAt: original.failedAt || today,
+        retryGoalId: newId,
+        updatedAt: now,
+      });
 
-    // Bidirectional task & block linking for new goal
-    if (newGoal.linkedTaskIds && newGoal.linkedTaskIds.length > 0) {
-      for (const tId of newGoal.linkedTaskIds) {
+      await db.goals.put(newGoal);
+
+      // Bidirectional task & block linking for new goal
+      for (const tId of carryTaskIds) {
         await db.tasks.update(tId, { linkedGoalId: newId, updatedAt: now });
       }
-    }
+      for (const bId of carryBlockIds) {
+        await db.scheduleBlocks.update(bId, { linkedGoalId: newId, updatedAt: now });
+      }
+    });
 
     await refreshAll();
     return newId;
-  }, [refreshAll]);
+  }, [refreshAll, runInternalMutation]);
 
   const archiveGoal = useCallback(async (id: string) => {
     const now = new Date().toISOString();
@@ -1124,6 +1718,9 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       addGoal,
       updateGoal,
       deleteGoal,
+      completeGoal,
+      reopenGoal,
+      syncGoalsWithActivities,
       retryGoal,
       archiveGoal,
       addMilestone,
@@ -1144,6 +1741,8 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setSearchQuery,
       toggleTheme,
       setTheme,
+      recentGoalCompletionAlert,
+      dismissGoalCompletionAlert,
     }),
     [
       tasks,
@@ -1189,6 +1788,9 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       addGoal,
       updateGoal,
       deleteGoal,
+      completeGoal,
+      reopenGoal,
+      syncGoalsWithActivities,
       retryGoal,
       archiveGoal,
       addMilestone,
@@ -1206,6 +1808,8 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       searchQuery,
       toggleTheme,
       setTheme,
+      recentGoalCompletionAlert,
+      dismissGoalCompletionAlert,
     ]
   );
 

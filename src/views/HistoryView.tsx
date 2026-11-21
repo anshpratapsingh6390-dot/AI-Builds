@@ -11,8 +11,12 @@ import {
   TrendingUp,
   FileText,
   AlertCircle,
+  Award,
+  RotateCcw,
+  Target,
 } from 'lucide-react';
 import { useLifeOS } from '../context/LifeOSContext';
+import { GoalCompletionEvent } from '../types';
 import {
   addDays,
   formatDateIso,
@@ -45,6 +49,7 @@ export const HistoryView: React.FC = () => {
     occurrences,
     scheduleBlocks,
     timeSessions,
+    goals,
     selectedDate,
     settings,
   } = useLifeOS();
@@ -129,6 +134,55 @@ export const HistoryView: React.FC = () => {
   }, [dailyDate, scheduleBlocks, timeSessions, tasks]);
   const dayTrackedMin = dayWorkingTime.totalTrackedMinutes;
   const dayHabitsRate = calculateHabitCompletionRate(habits, occurrences, dailyDate);
+
+  // Aggregate all Goal Completion History events across goals (including reopened historical runs)
+  const goalCompletionEvents = useMemo(() => {
+    const events: Array<
+      GoalCompletionEvent & {
+        goalCategory: string;
+        goalHorizon: string;
+        isCurrentlyCompleted: boolean;
+        percentageAtCompletion: number;
+      }
+    > = [];
+    goals.forEach((g) => {
+      const historyList = g.completionHistory || [];
+      if (historyList.length > 0) {
+        historyList.forEach((ev) => {
+          const target = Math.max(0.01, ev.targetAtCompletion || g.targetValue || 1);
+          events.push({
+            ...ev,
+            goalTitle: ev.goalTitle || g.title,
+            goalCategory: g.category,
+            goalHorizon: g.horizon,
+            isCurrentlyCompleted: g.status === 'completed',
+            percentageAtCompletion: Math.min(
+              100,
+              Math.round((ev.progressAtCompletion / target) * 10000) / 100
+            ),
+          });
+        });
+      } else if (g.status === 'completed') {
+        const target = Math.max(0.01, g.targetValue || 1);
+        const achieved = g.progressAtCompletion ?? g.currentValue ?? 0;
+        events.push({
+          id: `legacy-comp-${g.id}`,
+          goalId: g.id,
+          goalTitle: g.title,
+          completionType: g.completionType || (g.completedByAction ? 'manual' : 'automatic'),
+          completedAt: g.completedAt || g.updatedAt || g.createdAt,
+          progressAtCompletion: achieved,
+          targetAtCompletion: g.targetValue,
+          percentageAtCompletion: Math.min(100, Math.round((achieved / target) * 10000) / 100),
+          unit: g.unit,
+          goalCategory: g.category,
+          goalHorizon: g.horizon,
+          isCurrentlyCompleted: true,
+        });
+      }
+    });
+    return events.sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
+  }, [goals]);
 
   const handleSaveDaily = async () => {
     await saveDailyReview({
@@ -488,6 +542,76 @@ export const HistoryView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Goal Completion History & Milestones */}
+      <div className="p-6 rounded-2xl bg-neutral-900/90 border border-neutral-800 space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Award className="w-4 h-4 text-emerald-400" />
+            <div>
+              <h3 className="text-sm font-bold text-neutral-100">Goal Completion History</h3>
+              <p className="text-xs text-neutral-400">
+                Permanent record of automatic and manual goal completions, including reopened goals.
+              </p>
+            </div>
+          </div>
+          <span className="text-xs font-mono px-2.5 py-1 rounded-lg bg-neutral-950 border border-neutral-800 text-neutral-300">
+            {goalCompletionEvents.length} {goalCompletionEvents.length === 1 ? 'record' : 'records'}
+          </span>
+        </div>
+
+        {goalCompletionEvents.length === 0 ? (
+          <div className="p-6 rounded-xl bg-neutral-950/60 border border-neutral-850 text-center space-y-1">
+            <Target className="w-6 h-6 text-neutral-600 mx-auto" />
+            <p className="text-xs font-semibold text-neutral-300">No goal completions recorded yet</p>
+            <p className="text-[11px] text-neutral-500">
+              Complete a goal manually or reach 100% of its target to log a permanent achievement record here.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {goalCompletionEvents.map((ev) => (
+              <div
+                key={ev.id}
+                className="p-3.5 rounded-xl bg-neutral-950/80 border border-neutral-850 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-bold text-neutral-100">{ev.goalTitle}</span>
+                    <span
+                      className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border ${
+                        ev.completionType === 'manual'
+                          ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                          : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                      }`}
+                    >
+                      {ev.completionType === 'manual' ? 'Manually Completed' : 'Automatically Completed'}
+                    </span>
+                    {ev.reopenedAt && (
+                      <span className="inline-flex items-center gap-1 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                        <RotateCcw className="w-2.5 h-2.5" />
+                        Reopened {new Date(ev.reopenedAt).toLocaleDateString()}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-neutral-400 font-mono">
+                    {ev.goalCategory} • {ev.goalHorizon} • Completed {new Date(ev.completedAt).toLocaleString()}
+                  </div>
+                </div>
+
+                <div className="sm:text-right font-mono shrink-0">
+                  <div className="font-bold text-emerald-400">
+                    {ev.progressAtCompletion} / {ev.targetAtCompletion} {ev.unit}
+                  </div>
+                  <div className="text-[10px] text-neutral-400">
+                    {ev.percentageAtCompletion}% achieved at completion
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

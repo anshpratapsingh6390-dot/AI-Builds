@@ -1,10 +1,9 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   X,
   Target,
   Calendar,
   Clock,
-  ListTodo,
   Repeat,
   AlertCircle,
   Check,
@@ -13,13 +12,34 @@ import {
   Search,
   Plus,
   Sparkles,
-  CalendarDays,
   Layers,
-  Trash2,
+  RefreshCw,
 } from 'lucide-react';
 import { useLifeOS } from '../context/LifeOSContext';
-import { Goal, GoalHorizon, GoalProgressMethod, GoalType, Priority, ScheduleBlock, Task } from '../types';
+import { db } from '../db';
+import {
+  Goal,
+  GoalHorizon,
+  GoalMilestone,
+  GoalProgressMethod,
+  GoalStatus,
+  GoalSyncMethod,
+  GoalType,
+  HabitOccurrence,
+  Priority,
+  ScheduleBlock,
+  Task,
+  TimeSession,
+} from '../types';
 import { calculateScheduleDuration, formatDuration, getTodayDateString, parseDate, addDays, formatDateIso } from '../utils/dateUtils';
+import {
+  buildUnifiedActivityItems,
+  calculateGoalProgress,
+  doesBlockMatchGoalByName,
+  getGoalMatchingTaskNames,
+  normalizeActivityName,
+  reconcileGoalActivityLinks,
+} from '../utils/rules';
 
 interface GoalModalProps {
   isOpen: boolean;
@@ -34,13 +54,35 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
     habits,
     scheduleBlocks,
     timeSessions,
+    occurrences,
+    milestones,
     addGoal,
     updateGoal,
     addTask,
     addScheduleBlock,
+    syncGoalsWithActivities,
   } = useLifeOS();
 
   const isEdit = Boolean(goalToEdit);
+
+  // Direct IndexedDB live snapshot for activity discovery & sync
+  const [liveBlocks, setLiveBlocks] = useState<ScheduleBlock[]>(scheduleBlocks);
+  const [liveTasks, setLiveTasks] = useState<Task[]>(tasks);
+  const [liveSessions, setLiveSessions] = useState<TimeSession[]>(timeSessions);
+  const [liveOccurrences, setLiveOccurrences] = useState<HabitOccurrence[]>(occurrences);
+  const [liveMilestones, setLiveMilestones] = useState<GoalMilestone[]>(milestones);
+
+  // Sync UI state
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [syncStats, setSyncStats] = useState<{
+    fetchedPlannerCount: number;
+    fetchedTasksCount: number;
+    alreadyLinkedCount: number;
+    newlyAvailableCount: number;
+  } | null>(null);
 
   // Form State
   const [title, setTitle] = useState('');
@@ -59,12 +101,20 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
   const [priority, setPriority] = useState<Priority>('high');
   const [notes, setNotes] = useState('');
 
+  // Daily Planner Synchronization Configuration state
+  const [syncMethod, setSyncMethod] = useState<GoalSyncMethod>('daily_planner_name');
+  const [primaryMatchName, setPrimaryMatchName] = useState('');
+  const [primaryMatchTouched, setPrimaryMatchTouched] = useState(false);
+  const [matchAliases, setMatchAliases] = useState<string[]>([]);
+  const [aliasInput, setAliasInput] = useState('');
+
   // Unified Activities Linking Filters
   const [activitySearchQuery, setActivitySearchQuery] = useState('');
   const [activityCategoryFilter, setActivityCategoryFilter] = useState('all');
   const [activitySourceFilter, setActivitySourceFilter] = useState<'all' | 'planner' | 'tasks'>('all');
-  const [activityDateFilter, setActivityDateFilter] = useState<'all' | 'today' | 'this_week' | 'past_30' | 'future'>('all');
+  const [activityDateFilter, setActivityDateFilter] = useState<'all' | 'goal_period' | 'today' | 'this_week' | 'past_30' | 'future'>('all');
   const [activityStatusFilter, setActivityStatusFilter] = useState<'all' | 'completed' | 'incomplete'>('all');
+  const [activityLinkedFilter, setActivityLinkedFilter] = useState<'all' | 'linked' | 'unlinked'>('all');
   const [showSelectedOnly, setShowSelectedOnly] = useState(false);
 
   // Inline Creation State
@@ -82,8 +132,141 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
   // Form Validation
   const [error, setError] = useState<string | null>(null);
 
-  // Populate state
+  // Sync from context whenever context updates while modal is open
   useEffect(() => {
+    setLiveBlocks(scheduleBlocks);
+    setLiveTasks(tasks);
+    setLiveSessions(timeSessions);
+    setLiveOccurrences(occurrences);
+    setLiveMilestones(milestones);
+  }, [scheduleBlocks, tasks, timeSessions, occurrences, milestones]);
+
+  // Direct IndexedDB synchronization helper (never relies on stale state)
+  const handleSyncActivities = useCallback(
+    async (isManualClick = true) => {
+      setIsSyncing(true);
+      setSyncError(null);
+      if (isManualClick) setSyncMessage(null);
+
+      try {
+        const [freshBlocks, freshTasks, freshSessions, freshOccs, freshMiles] = await Promise.all([
+          db.scheduleBlocks.toArray(),
+          db.tasks.toArray(),
+          db.timeSessions.toArray(),
+          db.habitOccurrences.toArray(),
+          db.goalMilestones.toArray(),
+        ]);
+
+        setLiveBlocks(freshBlocks);
+        setLiveTasks(freshTasks);
+        setLiveSessions(freshSessions);
+        setLiveOccurrences(freshOccs);
+        setLiveMilestones(freshMiles);
+
+        const configuredNames =
+          syncMethod === 'daily_planner_name'
+            ? Array.from(
+                new Set(
+                  [primaryMatchName, ...matchAliases]
+                    .map((n) => n.trim().replace(/\s+/g, ' '))
+                    .filter(Boolean)
+                )
+              )
+            : [];
+
+        const syntheticGoal: Goal = goalToEdit
+          ? {
+              ...goalToEdit,
+              syncMethod,
+              enablePlannerNameSync: syncMethod === 'daily_planner_name',
+              matchingTaskNames: configuredNames,
+              linkedCategories: syncMethod === 'category' ? [category] : [],
+            }
+          : {
+              id: '__draft__',
+              title: title || 'Draft Goal',
+              category,
+              horizon,
+              startDate,
+              targetDate,
+              priority,
+              goalType,
+              targetValue: Number(targetValue) || 10,
+              currentValue: 0,
+              unit: unit || 'hours',
+              progressMethod,
+              syncMethod,
+              enablePlannerNameSync: syncMethod === 'daily_planner_name',
+              matchingTaskNames: configuredNames,
+              linkedCategories: syncMethod === 'category' ? [category] : [],
+              linkedHabitIds,
+              linkedTaskIds,
+              linkedScheduleBlockIds,
+              status: 'active',
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            };
+
+        const rec = reconcileGoalActivityLinks({
+          goal: syntheticGoal,
+          selectedBlockIds: linkedScheduleBlockIds,
+          selectedTaskIds: linkedTaskIds,
+          scheduleBlocks: freshBlocks,
+          tasks: freshTasks,
+          timeSessions: freshSessions,
+          occurrences: freshOccs,
+          milestones: freshMiles,
+          referenceDateStr: getTodayDateString(),
+        });
+
+        // Update selections safely without overwriting user edits (prunes deleted orphans + picks up bidirectional DB links)
+        setLinkedScheduleBlockIds(rec.reconciledBlockIds);
+        setLinkedTaskIds(rec.reconciledTaskIds);
+
+        setSyncStats({
+          fetchedPlannerCount: rec.fetchedPlannerCount,
+          fetchedTasksCount: rec.fetchedTasksCount,
+          alreadyLinkedCount: rec.alreadyLinkedCount,
+          newlyAvailableCount: rec.newlyAvailableCount,
+        });
+        setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+
+        if (isManualClick) {
+          await syncGoalsWithActivities();
+          setSyncMessage('Synchronization completed successfully.');
+        }
+      } catch (err: any) {
+        setSyncError(err?.message || 'Failed to synchronize activities from database.');
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [
+      goalToEdit,
+      title,
+      category,
+      horizon,
+      startDate,
+      targetDate,
+      priority,
+      goalType,
+      targetValue,
+      unit,
+      progressMethod,
+      syncMethod,
+      primaryMatchName,
+      matchAliases,
+      linkedHabitIds,
+      linkedTaskIds,
+      linkedScheduleBlockIds,
+      syncGoalsWithActivities,
+    ]
+  );
+
+  // Populate form & query fresh IndexedDB state when modal opens
+  useEffect(() => {
+    if (!isOpen) return;
+
     if (goalToEdit) {
       setTitle(goalToEdit.title);
       setDescription(goalToEdit.description || '');
@@ -100,6 +283,19 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
       setLinkedHabitIds(Array.isArray(goalToEdit.linkedHabitIds) ? [...goalToEdit.linkedHabitIds] : []);
       setPriority(goalToEdit.priority || 'high');
       setNotes(goalToEdit.notes || '');
+      const existingNames = getGoalMatchingTaskNames(goalToEdit);
+      const inferredSyncMethod: GoalSyncMethod =
+        goalToEdit.syncMethod ||
+        (goalToEdit.enablePlannerNameSync === false
+          ? 'manual_links'
+          : existingNames.length > 0 || (goalToEdit.progressMethod || 'automatic_time') === 'automatic_time'
+          ? 'daily_planner_name'
+          : 'manual_links');
+      setSyncMethod(inferredSyncMethod);
+      setPrimaryMatchName(existingNames[0] || '');
+      setMatchAliases(existingNames.slice(1));
+      setPrimaryMatchTouched(true);
+      setAliasInput('');
       setError(null);
     } else {
       setTitle('');
@@ -119,16 +315,77 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
       setLinkedHabitIds([]);
       setPriority('high');
       setNotes('');
+      setSyncMethod('daily_planner_name');
+      setPrimaryMatchName('');
+      setMatchAliases([]);
+      setPrimaryMatchTouched(false);
+      setAliasInput('');
       setError(null);
     }
+
     setActivitySearchQuery('');
     setActivityCategoryFilter('all');
     setActivitySourceFilter('all');
     setActivityDateFilter('all');
     setActivityStatusFilter('all');
+    setActivityLinkedFilter('all');
     setShowSelectedOnly(false);
     setInlineCreateType(null);
     setInlineError(null);
+    setSyncMessage(null);
+    setSyncError(null);
+
+    // Directly fetch latest IndexedDB records on modal open so newly created planner items always appear
+    Promise.all([
+      db.scheduleBlocks.toArray(),
+      db.tasks.toArray(),
+      db.timeSessions.toArray(),
+      db.habitOccurrences.toArray(),
+      db.goalMilestones.toArray(),
+    ])
+      .then(([freshBlocks, freshTasks, freshSessions, freshOccs, freshMiles]) => {
+        setLiveBlocks(freshBlocks);
+        setLiveTasks(freshTasks);
+        setLiveSessions(freshSessions);
+        setLiveOccurrences(freshOccs);
+        setLiveMilestones(freshMiles);
+
+        const eligibleBlocks = freshBlocks.filter((b) => b.status !== 'cancelled');
+        const eligibleTasks = freshTasks.filter((t) => t.status !== 'cancelled');
+        const initialBlockIds = goalToEdit
+          ? Array.from(
+              new Set([
+                ...(goalToEdit.linkedScheduleBlockIds || []),
+                ...eligibleBlocks.filter((b) => b.linkedGoalId === goalToEdit.id).map((b) => b.id),
+              ])
+            ).filter((bid) => eligibleBlocks.some((b) => b.id === bid))
+          : [];
+        const initialTaskIds = goalToEdit
+          ? Array.from(
+              new Set([
+                ...(goalToEdit.linkedTaskIds || []),
+                ...eligibleTasks.filter((t) => t.linkedGoalId === goalToEdit.id).map((t) => t.id),
+              ])
+            ).filter((tid) => eligibleTasks.some((t) => t.id === tid))
+          : [];
+
+        if (goalToEdit) {
+          setLinkedScheduleBlockIds(initialBlockIds);
+          setLinkedTaskIds(initialTaskIds);
+        }
+
+        const linkedTotal = initialBlockIds.length + initialTaskIds.length;
+        setSyncStats({
+          fetchedPlannerCount: eligibleBlocks.length,
+          fetchedTasksCount: eligibleTasks.length,
+          alreadyLinkedCount: linkedTotal,
+          newlyAvailableCount: Math.max(0, eligibleBlocks.length + eligibleTasks.length - linkedTotal),
+        });
+        setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      })
+      .catch(() => {
+        // Fallback silently to reactive context snapshot
+      });
   }, [goalToEdit, isOpen, categories]);
 
   const handleProgressMethodChange = (newMethod: GoalProgressMethod) => {
@@ -241,7 +498,24 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
 
     setError(null);
 
-    const goalData = {
+    const todayStr = getTodayDateString();
+    let nextStatus: GoalStatus = goalToEdit ? goalToEdit.status : 'active';
+    if (goalToEdit && goalToEdit.status === 'failed' && targetDate >= todayStr) {
+      nextStatus = startDate && todayStr < startDate ? 'upcoming' : 'active';
+    }
+
+    const configuredMatchingNames =
+      syncMethod === 'daily_planner_name'
+        ? Array.from(
+            new Set(
+              [primaryMatchName, ...matchAliases]
+                .map((n) => n.trim().replace(/\s+/g, ' '))
+                .filter(Boolean)
+            )
+          )
+        : [];
+
+    const goalData: Omit<Goal, 'id' | 'createdAt' | 'updatedAt'> = {
       title: cleanTitle,
       description: description.trim() || undefined,
       category,
@@ -254,12 +528,21 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
       currentValue: goalToEdit ? goalToEdit.currentValue : 0,
       unit: unit.trim(),
       progressMethod,
+      syncMethod,
+      enablePlannerNameSync: syncMethod === 'daily_planner_name',
+      matchingTaskNames: configuredMatchingNames,
       parentGoalId: goalToEdit?.parentGoalId,
-      linkedCategories: [category],
+      linkedCategories: syncMethod === 'category' ? [category] : [],
       linkedHabitIds,
       linkedTaskIds,
       linkedScheduleBlockIds,
-      status: goalToEdit ? goalToEdit.status : 'active',
+      status: nextStatus,
+      completionType: goalToEdit?.completionType,
+      completedAt: goalToEdit?.completedAt,
+      completedByAction: goalToEdit?.completedByAction,
+      progressAtCompletion: goalToEdit?.progressAtCompletion,
+      targetAtCompletion: goalToEdit?.targetAtCompletion,
+      completionHistory: goalToEdit?.completionHistory,
       notes: notes.trim() || undefined,
     };
 
@@ -272,81 +555,16 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
     onClose();
   };
 
-  // Build unified eligible activities list from both Daily Planner (scheduleBlocks) and Tasks
+  // Single-source-of-truth unified activities builder
   const unifiedActivities = useMemo(() => {
-    const list: Array<{
-      id: string;
-      title: string;
-      sourceType: 'planner' | 'task';
-      category: string;
-      date?: string;
-      timeRange?: string;
-      isCompleted: boolean;
-      actualDurationMinutes: number;
-      plannedDurationMinutes: number;
-      includeInWorkingTime: boolean;
-      isLinked: boolean;
-    }> = [];
-
-    // Daily Planner schedule blocks
-    scheduleBlocks.forEach((b) => {
-      if (b.status === 'cancelled') return;
-
-      const matchingSessions = timeSessions.filter(
-        (s) => s.linkedScheduleBlockId === b.id || (b.linkedTaskId && s.linkedTaskId === b.linkedTaskId)
-      );
-      const timerMins = matchingSessions.reduce((sum, s) => sum + s.durationMinutes, 0);
-      const planned = b.plannedDuration || calculateScheduleDuration(b.startTime, b.endTime, b.endsNextDay);
-      const actualWorked = timerMins > 0 ? timerMins : (b.actualDuration || 0);
-      const eligibleActual = b.status === 'completed'
-        ? (actualWorked > 0 ? actualWorked : planned)
-        : actualWorked;
-
-      list.push({
-        id: b.id,
-        title: b.title,
-        sourceType: 'planner',
-        category: b.category,
-        date: b.date,
-        timeRange: `${b.startTime} – ${b.endTime}`,
-        isCompleted: b.status === 'completed',
-        actualDurationMinutes: eligibleActual,
-        plannedDurationMinutes: planned,
-        includeInWorkingTime: b.includeInWorkingTime !== false,
-        isLinked: linkedScheduleBlockIds.includes(b.id),
-      });
+    return buildUnifiedActivityItems({
+      scheduleBlocks: liveBlocks,
+      tasks: liveTasks,
+      timeSessions: liveSessions,
+      linkedScheduleBlockIds,
+      linkedTaskIds,
     });
-
-    // Existing tasks
-    tasks.forEach((t) => {
-      if (t.status === 'cancelled') return;
-
-      const sessionMins = timeSessions
-        .filter((s) => s.linkedTaskId === t.id)
-        .reduce((sum, s) => sum + s.durationMinutes, 0);
-
-      const actualWorked = sessionMins > 0 ? sessionMins : (t.actualDuration || 0);
-      const eligibleActual = t.status === 'completed'
-        ? (actualWorked > 0 ? actualWorked : (t.estimatedDuration || 0))
-        : actualWorked;
-
-      list.push({
-        id: t.id,
-        title: t.title,
-        sourceType: 'task',
-        category: t.category,
-        date: t.dueDate,
-        timeRange: undefined,
-        isCompleted: t.status === 'completed',
-        actualDurationMinutes: eligibleActual,
-        plannedDurationMinutes: t.estimatedDuration || 0,
-        includeInWorkingTime: true,
-        isLinked: linkedTaskIds.includes(t.id),
-      });
-    });
-
-    return list;
-  }, [scheduleBlocks, tasks, timeSessions, linkedScheduleBlockIds, linkedTaskIds]);
+  }, [liveBlocks, liveTasks, liveSessions, linkedScheduleBlockIds, linkedTaskIds]);
 
   // Filter unified activities
   const filteredActivities = useMemo(() => {
@@ -355,10 +573,13 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
 
     return unifiedActivities.filter((item) => {
       if (showSelectedOnly && !item.isLinked) return false;
+      if (activityLinkedFilter === 'linked' && !item.isLinked) return false;
+      if (activityLinkedFilter === 'unlinked' && item.isLinked) return false;
 
       // Source Filter
-      if (activitySourceFilter !== 'all' && item.sourceType !== activitySourceFilter) {
-        return false;
+      if (activitySourceFilter !== 'all') {
+        const targetType = activitySourceFilter === 'tasks' ? 'task' : 'planner';
+        if (item.sourceType !== targetType) return false;
       }
 
       // Category Filter
@@ -371,8 +592,12 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
       if (activityStatusFilter === 'incomplete' && item.isCompleted) return false;
 
       // Date Filter
-      if (activityDateFilter !== 'all' && item.date) {
-        const itemD = parseDate(item.date);
+      if (activityDateFilter !== 'all') {
+        if (!item.date) return false;
+        if (activityDateFilter === 'goal_period') {
+          if (startDate && item.date < startDate) return false;
+          if (targetDate && item.date > targetDate) return false;
+        }
         if (activityDateFilter === 'today' && item.date !== todayStr) return false;
         if (activityDateFilter === 'this_week') {
           const past7 = formatDateIso(addDays(todayD, -7));
@@ -399,87 +624,156 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
   }, [
     unifiedActivities,
     showSelectedOnly,
+    activityLinkedFilter,
     activitySourceFilter,
     activityCategoryFilter,
     activityStatusFilter,
     activityDateFilter,
     activitySearchQuery,
+    startDate,
+    targetDate,
   ]);
 
-  // Combined actual time calculation for linked items
-  const { totalEligibleActualMinutes, liveProgressDisplay } = useMemo(() => {
-    let minutes = 0;
-    const seenTaskIds = new Set<string>();
+  // Configured matching task names array (deduplicated, trimmed)
+  const configuredMatchingNames = useMemo(() => {
+    if (syncMethod !== 'daily_planner_name') return [];
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const raw of [primaryMatchName, ...matchAliases]) {
+      const cleaned = (raw || '').trim().replace(/\s+/g, ' ');
+      const norm = normalizeActivityName(cleaned);
+      if (!norm || seen.has(norm)) continue;
+      seen.add(norm);
+      list.push(cleaned);
+    }
+    return list;
+  }, [syncMethod, primaryMatchName, matchAliases]);
 
-    // 1. Process linked schedule blocks
-    scheduleBlocks.forEach((b) => {
-      if (!linkedScheduleBlockIds.includes(b.id)) return;
-      if (b.includeInWorkingTime === false) return; // Excluded from working time!
+  const handleAddAlias = () => {
+    const cleaned = aliasInput.trim().replace(/\s+/g, ' ');
+    if (!cleaned) return;
+    const norm = normalizeActivityName(cleaned);
+    const existingNorms = new Set([primaryMatchName, ...matchAliases].map((n) => normalizeActivityName(n)));
+    if (!existingNorms.has(norm)) {
+      setMatchAliases((prev) => [...prev, cleaned]);
+    }
+    setAliasInput('');
+  };
 
-      const matchingSessions = timeSessions.filter(
-        (s) => s.linkedScheduleBlockId === b.id || (b.linkedTaskId && s.linkedTaskId === b.linkedTaskId)
-      );
-      const timerMins = matchingSessions.reduce((sum, s) => sum + s.durationMinutes, 0);
-      const planned = b.plannedDuration || calculateScheduleDuration(b.startTime, b.endTime, b.endsNextDay);
-      const actualWorked = timerMins > 0 ? timerMins : (b.actualDuration || 0);
+  const handleRemoveAlias = (aliasToRemove: string) => {
+    const normRemove = normalizeActivityName(aliasToRemove);
+    setMatchAliases((prev) => prev.filter((a) => normalizeActivityName(a) !== normRemove));
+  };
 
-      const credited = b.status === 'completed'
-        ? (actualWorked > 0 ? actualWorked : planned)
-        : actualWorked;
-
-      minutes += credited;
-      if (b.linkedTaskId) seenTaskIds.add(b.linkedTaskId);
-    });
-
-    // 2. Process linked tasks (avoiding double counting if block already covered it)
-    tasks.forEach((t) => {
-      if (!linkedTaskIds.includes(t.id)) return;
-      if (seenTaskIds.has(t.id)) return;
-
-      const sessionMins = timeSessions
-        .filter((s) => s.linkedTaskId === t.id)
-        .reduce((sum, s) => sum + s.durationMinutes, 0);
-
-      const actualWorked = sessionMins > 0 ? sessionMins : (t.actualDuration || 0);
-      const credited = t.status === 'completed'
-        ? (actualWorked > 0 ? actualWorked : (t.estimatedDuration || 0))
-        : actualWorked;
-
-      minutes += credited;
-    });
-
+  // Single-source-of-truth live progress preview via centralized rules engine
+  const {
+    totalEligibleActualMinutes,
+    liveProgressDisplay,
+    previewProgress,
+    previewGoalObject,
+  } = useMemo(() => {
     const numTargetVal = Number(targetValue) || 1;
-    const isHoursUnit =
-      (unit || '').toLowerCase().includes('hour') ||
-      (unit || '').toLowerCase() === 'h' ||
-      (unit || '').toLowerCase() === 'hrs';
+    const previewGoal: Goal = {
+      id: goalToEdit?.id || '__preview__',
+      title: title || 'Goal',
+      category,
+      horizon,
+      startDate,
+      targetDate,
+      priority,
+      goalType,
+      targetValue: numTargetVal,
+      currentValue: goalToEdit?.currentValue || 0,
+      unit: unit || 'hours',
+      progressMethod,
+      syncMethod,
+      enablePlannerNameSync: syncMethod === 'daily_planner_name',
+      matchingTaskNames: configuredMatchingNames,
+      linkedCategories: syncMethod === 'category' ? [category] : [],
+      linkedHabitIds,
+      linkedTaskIds,
+      linkedScheduleBlockIds,
+      status: goalToEdit?.status || 'active',
+      createdAt: goalToEdit?.createdAt || '',
+      updatedAt: goalToEdit?.updatedAt || '',
+    };
 
-    let display = '';
-    if (progressMethod === 'automatic_time') {
-      const currentVal = isHoursUnit
-        ? Math.round((minutes / 60) * 100) / 100
-        : minutes;
-      const pct = Math.min(100, Math.max(0, Math.round((currentVal / numTargetVal) * 10000) / 100));
-      display = `${currentVal} / ${numTargetVal} ${unit} (${pct}%)`;
-    } else if (progressMethod === 'automatic_tasks') {
-      const selectedTasks = tasks.filter((t) => linkedTaskIds.includes(t.id));
-      const completedCount = selectedTasks.filter((t) => t.status === 'completed').length;
-      const pct = Math.min(100, Math.max(0, Math.round((completedCount / numTargetVal) * 10000) / 100));
-      display = `${completedCount} / ${numTargetVal} tasks (${pct}%)`;
-    } else {
-      display = `${linkedTaskIds.length + linkedScheduleBlockIds.length} linked`;
+    const hasAnyExplicitSelection =
+      linkedScheduleBlockIds.length > 0 ||
+      linkedTaskIds.length > 0 ||
+      linkedHabitIds.length > 0 ||
+      (syncMethod === 'daily_planner_name' && configuredMatchingNames.length > 0) ||
+      syncMethod === 'category';
+
+    if (progressMethod === 'automatic_time' && !hasAnyExplicitSelection) {
+      return {
+        totalEligibleActualMinutes: 0,
+        liveProgressDisplay: `0 / ${numTargetVal} ${unit} (0%)`,
+        previewProgress: {
+          currentValue: 0,
+          targetValue: numTargetVal,
+          percentage: 0,
+          remaining: numTargetVal,
+          matchedRecordsCount: 0,
+          completedMatchedRecordsCount: 0,
+          matchedScheduleBlockIds: [] as string[],
+        },
+        previewGoalObject: previewGoal,
+      };
     }
 
-    return { totalEligibleActualMinutes: minutes, liveProgressDisplay: display };
-  }, [scheduleBlocks, tasks, timeSessions, linkedScheduleBlockIds, linkedTaskIds, targetValue, unit, progressMethod]);
+    const prog = calculateGoalProgress(
+      previewGoal,
+      liveSessions,
+      liveTasks,
+      liveOccurrences,
+      liveMilestones,
+      liveBlocks,
+      getTodayDateString()
+    );
+
+    const display =
+      progressMethod === 'automatic_time' || progressMethod === 'automatic_tasks' || progressMethod === 'automatic_habits'
+        ? `${prog.currentValue} / ${numTargetVal} ${unit} (${prog.percentage}%)`
+        : `${linkedTaskIds.length + linkedScheduleBlockIds.length} linked`;
+
+    return {
+      totalEligibleActualMinutes: prog.totalEligibleActualMinutes,
+      liveProgressDisplay: display,
+      previewProgress: prog,
+      previewGoalObject: previewGoal,
+    };
+  }, [
+    goalToEdit,
+    title,
+    category,
+    horizon,
+    startDate,
+    targetDate,
+    priority,
+    goalType,
+    targetValue,
+    unit,
+    progressMethod,
+    syncMethod,
+    configuredMatchingNames,
+    linkedHabitIds,
+    linkedTaskIds,
+    linkedScheduleBlockIds,
+    liveSessions,
+    liveTasks,
+    liveOccurrences,
+    liveMilestones,
+    liveBlocks,
+  ]);
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
       <div className="bg-neutral-900 border border-neutral-800 rounded-3xl w-full max-w-3xl max-h-[92vh] overflow-y-auto shadow-2xl flex flex-col">
         {/* Modal Header */}
-        <div className="flex items-center justify-between p-6 border-b border-neutral-800 sticky top-0 bg-neutral-900/95 backdrop-blur-md z-10">
+        <div className="flex items-center justify-between p-6 border-b border-neutral-800 sticky top-0 bg-neutral-900 z-10">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-indigo-600/20 text-indigo-400 flex items-center justify-center border border-indigo-500/30">
               <Target className="w-5 h-5" />
@@ -489,12 +783,14 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                 {isEdit ? 'Edit Goal Configuration' : 'Create New Goal'}
               </h2>
               <p className="text-xs text-neutral-400">
-                Configure horizon, measurement method, and explicit Daily Planner & Task linkages.
+                Configure horizon, Daily Planner name synchronization, and activity linkages.
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close goal modal"
             className="p-2 rounded-xl text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800 transition-colors"
           >
             <X className="w-5 h-5" />
@@ -519,8 +815,14 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
               type="text"
               required
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Master Core DSA & Problem Solving, Complete JavaScript Series"
+              onChange={(e) => {
+                const nextTitle = e.target.value;
+                setTitle(nextTitle);
+                if (!isEdit && !primaryMatchTouched) {
+                  setPrimaryMatchName(nextTitle);
+                }
+              }}
+              placeholder="e.g. JavaScript Project 1, Complete JavaScript Series"
               className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
             />
           </div>
@@ -659,6 +961,162 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
             </div>
           </div>
 
+          {/* 4b. DAILY PLANNER SYNCHRONIZATION CONFIGURATION & SUMMARY */}
+          <div className="p-4 rounded-2xl bg-neutral-950/90 border border-indigo-500/30 space-y-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-indigo-300 flex items-center gap-1.5">
+                  <RefreshCw className="w-3.5 h-3.5 text-indigo-400" />
+                  <span>Daily Planner Synchronization Rules</span>
+                </div>
+                <p className="text-[11px] text-neutral-400 mt-0.5">
+                  Connect Daily Planner activities once so matching completed blocks auto-count toward this goal every day.
+                </p>
+              </div>
+              <div className="w-full sm:w-64">
+                <label htmlFor="goal-sync-method" className="sr-only">
+                  Synchronization Method
+                </label>
+                <select
+                  id="goal-sync-method"
+                  aria-label="Synchronization Method"
+                  value={syncMethod}
+                  onChange={(e) => setSyncMethod(e.target.value as GoalSyncMethod)}
+                  className="w-full px-3 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
+                >
+                  <option value="daily_planner_name">Daily Planner Task Name (Automatic)</option>
+                  <option value="manual_links">Manual Activity Linking Only</option>
+                  <option value="category">Category Fallback ({category})</option>
+                </select>
+              </div>
+            </div>
+
+            {syncMethod === 'daily_planner_name' && (
+              <div className="space-y-3 pt-2 border-t border-neutral-800/80">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label htmlFor="primary-match-name" className="text-[11px] font-semibold text-neutral-300">
+                        Matching Daily Planner Task Name
+                      </label>
+                      {title.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPrimaryMatchName(title.trim());
+                            setPrimaryMatchTouched(true);
+                          }}
+                          className="text-[10px] text-indigo-400 hover:text-indigo-300 font-semibold"
+                        >
+                          Use Goal Title
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      id="primary-match-name"
+                      type="text"
+                      value={primaryMatchName}
+                      onChange={(e) => {
+                        setPrimaryMatchName(e.target.value);
+                        setPrimaryMatchTouched(true);
+                      }}
+                      placeholder="e.g. JavaScript Project 1"
+                      className="w-full px-3 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="alias-match-input" className="block text-[11px] font-semibold text-neutral-300 mb-1">
+                      Additional Aliases (Optional)
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        id="alias-match-input"
+                        type="text"
+                        value={aliasInput}
+                        onChange={(e) => setAliasInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddAlias();
+                          }
+                        }}
+                        placeholder="e.g. JavaScript Project 1 Debugging"
+                        className="flex-1 px-3 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddAlias}
+                        className="px-3 py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-xs font-semibold shrink-0"
+                      >
+                        Add Alias
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {configuredMatchingNames.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] uppercase tracking-wider font-bold text-neutral-500 mr-1">
+                      Active Match Names:
+                    </span>
+                    {configuredMatchingNames.map((name, idx) => (
+                      <span
+                        key={name}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-indigo-950 text-indigo-300 border border-indigo-500/40 text-[11px] font-semibold"
+                      >
+                        <span>{name}</span>
+                        {idx > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveAlias(name)}
+                            aria-label={`Remove alias ${name}`}
+                            className="text-indigo-300 hover:text-indigo-100"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <p className="text-[10px] text-neutral-500">
+                  Strict exact match (case-insensitive &amp; trimmed). Example: &ldquo;JavaScript Project 1&rdquo; matches
+                  &ldquo;javascript project 1&rdquo;, and will NOT match &ldquo;JavaScript Project 2&rdquo; or unrelated {category} blocks.
+                </p>
+              </div>
+            )}
+
+            {/* Live Goal Synchronization Summary Card */}
+            <div className="p-3 rounded-xl bg-neutral-900/90 border border-neutral-800 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px]">
+              <div>
+                <div className="text-[10px] uppercase font-bold text-neutral-500">Matched Planner Records</div>
+                <div className="font-mono font-semibold text-indigo-400 mt-0.5">
+                  {previewProgress.completedMatchedRecordsCount} completed / {previewProgress.matchedRecordsCount} in window
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase font-bold text-neutral-500">Accumulated / Target</div>
+                <div className="font-mono font-semibold text-emerald-400 mt-0.5">
+                  {previewProgress.currentValue} / {targetValue || 0} {unit}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase font-bold text-neutral-500">Remaining</div>
+                <div className="font-mono font-semibold text-amber-400 mt-0.5">
+                  {previewProgress.remaining} {unit} ({previewProgress.percentage}%)
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase font-bold text-neutral-500">Last Synced</div>
+                <div className="font-mono text-neutral-300 mt-0.5">
+                  {lastSyncedAt || (goalToEdit?.lastSyncedAt ? new Date(goalToEdit.lastSyncedAt).toLocaleTimeString() : 'Live')}
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* 5. UNIFIED LINKING INTERFACE: Daily Planner Activities & Tasks */}
           <div className="space-y-3 pt-3 border-t border-neutral-800">
             {/* Header with Title & Inline Add Actions */}
@@ -675,7 +1133,18 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                 </span>
               </div>
 
-              <div className="flex items-center gap-1.5 self-start sm:self-auto">
+              <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => handleSyncActivities(true)}
+                  disabled={isSyncing}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border border-emerald-500/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 transition-colors cursor-pointer"
+                  title="Fetch latest Daily Planner activities and Tasks from IndexedDB and synchronize progress"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                  <span>{isSyncing ? 'Syncing...' : 'Sync Activities'}</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => {
@@ -709,6 +1178,41 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                 </button>
               </div>
             </div>
+
+            {/* Synchronization Status Feedback Bar */}
+            {(syncMessage || syncError || syncStats) && (
+              <div
+                className={`p-2.5 rounded-xl border text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                  syncError
+                    ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                    : syncMessage
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                    : 'bg-neutral-950/70 border-neutral-800 text-neutral-400'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  {syncError ? (
+                    <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                  ) : syncMessage ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+                  )}
+                  <span className="font-medium">
+                    {syncError ||
+                      syncMessage ||
+                      (syncStats
+                        ? `Fetched ${syncStats.fetchedPlannerCount} planner activities, ${syncStats.fetchedTasksCount} tasks (${syncStats.alreadyLinkedCount} linked, ${syncStats.newlyAvailableCount} available)`
+                        : '')}
+                  </span>
+                </div>
+                {lastSyncedAt && (
+                  <span className="text-[10px] font-mono opacity-80 shrink-0">
+                    Last synced: {lastSyncedAt}
+                  </span>
+                )}
+              </div>
+            )}
 
             {/* Inline Quick-Create Drawer (Option B) */}
             {inlineCreateType && (
@@ -903,10 +1407,10 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
               </div>
             </div>
 
-            {/* Filter Toolbar: Source Tabs, Search, Category, Date, Status */}
+            {/* Filter Toolbar: Source Tabs, Search, Category, Date, Status, Linked Status */}
             <div className="space-y-2">
               {/* Source Tabs */}
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1 text-xs">
                   <button
                     type="button"
@@ -928,7 +1432,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                         : 'text-neutral-400 hover:text-neutral-200'
                     }`}
                   >
-                    Daily Planner ({scheduleBlocks.length})
+                    Daily Planner ({liveBlocks.filter((b) => b.status !== 'cancelled').length})
                   </button>
                   <button
                     type="button"
@@ -939,7 +1443,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                         : 'text-neutral-400 hover:text-neutral-200'
                     }`}
                   >
-                    Tasks ({tasks.length})
+                    Tasks ({liveTasks.filter((t) => t.status !== 'cancelled').length})
                   </button>
                 </div>
 
@@ -955,7 +1459,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
               </div>
 
               {/* Search and Dropdown Filter Row */}
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-6 gap-2">
                 <div className="relative sm:col-span-2">
                   <Search className="w-3.5 h-3.5 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
@@ -978,6 +1482,23 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
 
                 <div>
                   <select
+                    aria-label="Filter activities by date range"
+                    value={activityDateFilter}
+                    onChange={(e) => setActivityDateFilter(e.target.value as any)}
+                    className="w-full px-2.5 py-1.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-300 text-xs outline-none focus:border-indigo-500"
+                  >
+                    <option value="all">All Dates</option>
+                    <option value="goal_period">Goal Period ({startDate}–{targetDate})</option>
+                    <option value="today">Today</option>
+                    <option value="this_week">This Week (±7d)</option>
+                    <option value="past_30">Past 30 Days</option>
+                    <option value="future">Future</option>
+                  </select>
+                </div>
+
+                <div>
+                  <select
+                    aria-label="Filter activities by category"
                     value={activityCategoryFilter}
                     onChange={(e) => setActivityCategoryFilter(e.target.value)}
                     className="w-full px-2.5 py-1.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-300 text-xs outline-none focus:border-indigo-500"
@@ -993,6 +1514,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
 
                 <div>
                   <select
+                    aria-label="Filter activities by completion status"
                     value={activityStatusFilter}
                     onChange={(e) => setActivityStatusFilter(e.target.value as any)}
                     className="w-full px-2.5 py-1.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-300 text-xs outline-none focus:border-indigo-500"
@@ -1000,6 +1522,19 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                     <option value="all">All Statuses</option>
                     <option value="completed">Completed</option>
                     <option value="incomplete">Incomplete / Scheduled</option>
+                  </select>
+                </div>
+
+                <div>
+                  <select
+                    aria-label="Filter activities by linked status"
+                    value={activityLinkedFilter}
+                    onChange={(e) => setActivityLinkedFilter(e.target.value as any)}
+                    className="w-full px-2.5 py-1.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-300 text-xs outline-none focus:border-indigo-500"
+                  >
+                    <option value="all">All Link Status</option>
+                    <option value="linked">Linked Only</option>
+                    <option value="unlinked">Unlinked Only</option>
                   </select>
                 </div>
               </div>
@@ -1057,11 +1592,23 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                           {isPlanner ? 'Planner' : 'Task'}
                         </span>
 
+                        {isPlanner && doesBlockMatchGoalByName(item.title, previewGoalObject) && (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold shrink-0">
+                            Name Match
+                          </span>
+                        )}
+
                         <span className="font-medium truncate">{item.title}</span>
 
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-400 shrink-0">
                           {item.category}
                         </span>
+
+                        {item.isRecurring && (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30 font-semibold shrink-0">
+                            Recurring
+                          </span>
+                        )}
 
                         {/* Working Time Badge */}
                         {isPlanner && (
@@ -1082,12 +1629,12 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                         )}
                       </div>
 
-                      <div className="flex items-center gap-3 shrink-0 text-[11px] text-neutral-400 font-mono">
+                      <div className="flex items-center gap-2.5 shrink-0 text-[11px] text-neutral-400 font-mono">
                         {item.date && <span>{item.date}</span>}
                         {item.timeRange && <span className="hidden sm:inline text-neutral-500">({item.timeRange})</span>}
-                        
+                        <span className="text-neutral-500">{formatDuration(item.plannedDurationMinutes)} plan</span>
                         <span className={item.actualDurationMinutes > 0 ? 'text-emerald-400 font-semibold' : 'text-neutral-500'}>
-                          {item.actualDurationMinutes}m actual
+                          {formatDuration(item.actualDurationMinutes)} actual
                         </span>
 
                         {item.isCompleted ? (

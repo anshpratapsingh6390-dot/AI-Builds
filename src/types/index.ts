@@ -138,6 +138,29 @@ export interface TimeSession {
   createdAt: string;
 }
 
+export type GoalCompletionType = 'manual' | 'automatic';
+export type GoalSyncMethod = 'daily_planner_name' | 'manual_links' | 'category';
+
+export interface GoalCompletionEvent {
+  id: string;
+  goalId: string;
+  goalTitle: string;
+  completionType: GoalCompletionType;
+  completedAt: string; // ISO string
+  progressAtCompletion: number;
+  targetAtCompletion: number;
+  unit: string;
+  reopenedAt?: string;
+  notes?: string;
+}
+
+export interface GoalActivityLink {
+  goalId: string;
+  activityId: string;
+  sourceType: 'planner' | 'task';
+  linkedAt: string;
+}
+
 export interface GoalMilestone {
   id: string;
   goalId: string;
@@ -163,12 +186,23 @@ export interface Goal {
   currentValue: number;
   unit: string;
   progressMethod: GoalProgressMethod;
+  syncMethod?: GoalSyncMethod;
+  enablePlannerNameSync?: boolean;
+  matchingTaskNames?: string[];
+  lastSyncedAt?: string;
   parentGoalId?: string;
   linkedCategories: string[];
   linkedHabitIds: string[];
   linkedTaskIds: string[];
   linkedScheduleBlockIds?: string[];
+  linkedActivityLinks?: GoalActivityLink[];
   status: GoalStatus;
+  completionType?: GoalCompletionType;
+  completedAt?: string;
+  completedByAction?: boolean;
+  progressAtCompletion?: number;
+  targetAtCompletion?: number;
+  completionHistory?: GoalCompletionEvent[];
   failedAt?: string;
   retryOfGoalId?: string;
   retryGoalId?: string;

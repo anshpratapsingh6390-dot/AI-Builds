@@ -1,5 +1,8 @@
 import {
   Goal,
+  GoalActivityLink,
+  GoalCompletionEvent,
+  GoalCompletionType,
   GoalMilestone,
   GoalStatus,
   Habit,
@@ -679,50 +682,182 @@ export function calculateProductivityScore(
 }
 
 /**
+ * Normalizes a task/activity title for reliable case-insensitive, whitespace-trimmed matching.
+ */
+export function normalizeActivityName(name?: string): string {
+  return (name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/**
+ * Returns whether Daily Planner task-name synchronization is active on this goal.
+ */
+export function isGoalPlannerNameSyncEnabled(goal: Goal): boolean {
+  if (goal.enablePlannerNameSync === false) return false;
+  if (goal.syncMethod === 'manual_links' || goal.syncMethod === 'category') return false;
+  return true;
+}
+
+/**
+ * Returns deduplicated display task names/aliases configured on a goal.
+ */
+export function getGoalMatchingTaskNames(goal: Goal): string[] {
+  if (!isGoalPlannerNameSyncEnabled(goal)) return [];
+  const rawList = Array.isArray(goal.matchingTaskNames) ? goal.matchingTaskNames : [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of rawList) {
+    const cleaned = (raw || '').trim().replace(/\s+/g, ' ');
+    const norm = cleaned.toLowerCase();
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    result.push(cleaned);
+  }
+  return result;
+}
+
+/**
+ * Checks whether a Daily Planner activity title matches any configured name/alias on the goal.
+ * Exact normalized match (case-insensitive, trimmed, collapsed internal whitespace).
+ */
+export function doesBlockMatchGoalByName(blockTitle: string, goal: Goal): boolean {
+  if (!isGoalPlannerNameSyncEnabled(goal)) return false;
+  const blockNorm = normalizeActivityName(blockTitle);
+  if (!blockNorm) return false;
+  const configured = getGoalMatchingTaskNames(goal);
+  return configured.some((candidate) => normalizeActivityName(candidate) === blockNorm);
+}
+
+/**
+ * Returns all eligible (non-cancelled, within goal date window) Daily Planner blocks
+ * connected to a goal either via explicit ID linkage or configured matching task names/aliases.
+ */
+export function getMatchingScheduleBlocksForGoal(
+  goal: Goal,
+  scheduleBlocks: ScheduleBlock[] = []
+): ScheduleBlock[] {
+  const explicitBlockIds = new Set<string>(goal.linkedScheduleBlockIds || []);
+  const explicitTaskIds = new Set<string>(goal.linkedTaskIds || []);
+
+  const matched: ScheduleBlock[] = [];
+  const seen = new Set<string>();
+
+  for (const b of scheduleBlocks) {
+    if (b.status === 'cancelled') continue;
+    if (seen.has(b.id)) continue;
+
+    if (goal.startDate && b.date && b.date < goal.startDate) continue;
+    if (goal.targetDate && b.date && b.date > goal.targetDate) continue;
+
+    const isDirect = b.linkedGoalId === goal.id || explicitBlockIds.has(b.id);
+    const isTask = Boolean(b.linkedTaskId && explicitTaskIds.has(b.linkedTaskId));
+    const isName = doesBlockMatchGoalByName(b.title, goal);
+
+    if (isDirect || isTask || isName) {
+      seen.add(b.id);
+      matched.push(b);
+    }
+  }
+
+  return matched;
+}
+
+/**
  * Evaluates goal status according to centralized rules:
- * Rule 1 — Upcoming: If referenceDateStr < goal.startDate (and not completed) -> 'upcoming'
- * Rule 2 — Active: If goal.startDate <= referenceDateStr <= goal.targetDate (and not completed) -> 'active'
- * Rule 3 — Completed: If target achieved (currentValue >= targetValue) -> 'completed'.
- *          A completed goal must remain completed even after its deadline.
- * Rule 4 — Failed: If referenceDateStr > goal.targetDate and target not achieved -> 'failed'.
- * Respects explicit user statuses: 'paused', 'archived'.
+ * Rule 1 — Archived takes highest precedence.
+ * Rule 2 — Persisted Manual Completion (completedByAction / completionType === 'manual') always remains 'completed'
+ *          even after deadline passes or <100% until explicitly reopened.
+ * Rule 2b — Automatic Completion stays 'completed' while target remains achieved;
+ *           if linked work is reopened/edited/deleted so currentValue < targetValue, it automatically reverts!
+ * Rule 3 — Failed Goal Protection: A goal already marked 'failed' past its deadline must NOT
+ *          be silently turned into 'completed' when activities are added unless explicitly completed,
+ *          retried, or its deadline is extended.
+ * Rule 4 — Automatic Completion: If target achieved (currentValue >= targetValue) -> 'completed'.
+ * Rule 5 — Paused: Respect explicit 'paused'.
+ * Rule 6 — Failed: If referenceDateStr > goal.targetDate and target not achieved -> 'failed'.
+ * Rule 7 — Upcoming: If referenceDateStr < goal.startDate -> 'upcoming'.
+ * Rule 8 — Active: Otherwise -> 'active'.
  */
 export function evaluateGoalStatus(
   goal: Goal,
   progress: { currentValue: number; isCompleted: boolean },
   referenceDateStr: string = getTodayDateString()
 ): GoalStatus {
-  // If explicitly archived or flagged isArchived
+  // Rule 1 — Explicitly archived
   if (goal.isArchived || goal.status === 'archived') {
     return 'archived';
   }
 
-  // Rule 3 — Completed: If target is achieved, always completed (even after deadline)
-  if (progress.isCompleted || (goal.targetValue > 0 && progress.currentValue >= goal.targetValue)) {
+  const targetThreshold = goal.targetValue > 0 ? goal.targetValue : 1;
+  const targetReached = progress.isCompleted || progress.currentValue >= targetThreshold;
+
+  // Rule 2 — Manual completion stays permanently completed until explicitly reopened
+  if (
+    goal.status === 'completed' &&
+    (goal.completedByAction === true || goal.completionType === 'manual')
+  ) {
     return 'completed';
   }
 
-  // If explicitly paused by the user
+  // Rule 2b — Automatic completion stays completed only while target remains reached;
+  // if underlying tasks are reopened/edited/deleted so progress < 100%, revert cleanly.
+  if (goal.status === 'completed') {
+    if (targetReached) {
+      return 'completed';
+    }
+  }
+
+  // Rule 3 — Failed goal protection: adding late work to a past-deadline failed goal
+  // must not silently mark it completed without explicit user action / retry / deadline extension.
+  if (goal.status === 'failed' && goal.targetDate && referenceDateStr > goal.targetDate) {
+    return 'failed';
+  }
+
+  // Rule 4 — Automatic target completion
+  if (targetReached) {
+    return 'completed';
+  }
+
+  // Rule 5 — Explicitly paused by user
   if (goal.status === 'paused') {
     return 'paused';
   }
 
-  // Rule 4 — Failed: If deadline has passed and target not achieved
+  // Rule 6 — Missed deadline
   if (goal.targetDate && referenceDateStr > goal.targetDate) {
     return 'failed';
   }
 
-  // Rule 1 — Upcoming: If reference date is earlier than start date
+  // Rule 7 — Upcoming
   if (goal.startDate && referenceDateStr < goal.startDate) {
     return 'upcoming';
   }
 
-  // Rule 2 — Active: Within date window and not yet completed
+  // Rule 8 — Active
   return 'active';
 }
 
+export interface GoalProgressResult {
+  targetValue: number;
+  currentValue: number;
+  percentage: number;
+  remaining: number;
+  isCompleted: boolean;
+  targetAchieved: boolean;
+  paceStatus: 'ahead' | 'on_track' | 'behind' | 'completed' | 'not_started';
+  status: GoalStatus;
+  completionType?: GoalCompletionType;
+  completedAt?: string;
+  totalEligibleActualMinutes: number;
+  matchedScheduleBlockIds: string[];
+  matchedRecordsCount: number;
+  completedMatchedRecordsCount: number;
+  daysOverdue?: number;
+  deadlineDate: string;
+}
+
 /**
- * Derives goal progress from linked records without duplicate counting.
+ * Derives goal progress from linked records and configured Daily Planner task-name rules
+ * without duplicate counting, while supporting intentional multi-goal matches.
  */
 export function calculateGoalProgress(
   goal: Goal,
@@ -732,18 +867,12 @@ export function calculateGoalProgress(
   milestones: GoalMilestone[],
   scheduleBlocks: ScheduleBlock[] = [],
   referenceDateStr: string = getTodayDateString()
-): {
-  targetValue: number;
-  currentValue: number;
-  percentage: number;
-  remaining: number;
-  isCompleted: boolean;
-  paceStatus: 'ahead' | 'on_track' | 'behind' | 'completed' | 'not_started';
-  status: GoalStatus;
-  daysOverdue?: number;
-  deadlineDate: string;
-} {
+): GoalProgressResult {
   let currentValue = goal.currentValue;
+  let totalEligibleActualMinutes = 0;
+  const matchedScheduleBlockIds: string[] = [];
+  let completedMatchedRecordsCount = 0;
+
   const method =
     goal.progressMethod ||
     (goal.goalType === 'duration' || (goal.unit && goal.unit.toLowerCase().includes('hour'))
@@ -778,24 +907,59 @@ export function calculateGoalProgress(
         goal.linkedHabitIds.forEach((id) => explicitlyLinkedHabitIds.add(id));
       }
 
+      const configuredMatchNames = getGoalMatchingTaskNames(goal);
+      const hasPlannerNameSync = configuredMatchNames.length > 0;
+
+      // Identify schedule blocks that match by configured task name / alias within goal date window
+      const matchedByNameBlockIds = new Set<string>();
+      if (hasPlannerNameSync) {
+        scheduleBlocks.forEach((b) => {
+          if (b.status === 'cancelled') return;
+          if (goal.startDate && b.date && b.date < goal.startDate) return;
+          if (goal.targetDate && b.date && b.date > goal.targetDate) return;
+          if (doesBlockMatchGoalByName(b.title, goal)) {
+            matchedByNameBlockIds.add(b.id);
+          }
+        });
+      }
+
       const seenSessions = new Set<string>();
       const sessionMinutesByTask = new Map<string, number>();
       let totalMinutes = 0;
 
-      // Only fall back to category if no explicit tasks, blocks, or habits are linked
+      // Only fall back to category/title heuristic when no explicit links and no planner name-sync config exist
       const hasExplicitLinks =
         explicitlyLinkedTaskIds.size > 0 ||
         explicitlyLinkedBlockIds.size > 0 ||
-        explicitlyLinkedHabitIds.size > 0;
+        explicitlyLinkedHabitIds.size > 0 ||
+        hasPlannerNameSync;
+
+      const allowExplicitCategories =
+        goal.syncMethod !== 'daily_planner_name' &&
+        goal.syncMethod !== 'manual_links' &&
+        !hasPlannerNameSync;
+
+      const allowCategoryFallback =
+        goal.syncMethod === 'category' ||
+        (!goal.syncMethod && !hasExplicitLinks);
 
       // Identify schedule blocks excluded from working time
       const excludedBlockIds = new Set(
         scheduleBlocks.filter((b) => b.includeInWorkingTime === false).map((b) => b.id)
       );
+      // Only treat a task as excluded via schedule blocks if it has linked blocks and ALL of them are excluded
+      const taskHasIncludedBlock = new Set<string>();
+      const taskHasExcludedBlock = new Set<string>();
+      scheduleBlocks.forEach((b) => {
+        if (!b.linkedTaskId) return;
+        if (b.includeInWorkingTime === false) {
+          taskHasExcludedBlock.add(b.linkedTaskId);
+        } else {
+          taskHasIncludedBlock.add(b.linkedTaskId);
+        }
+      });
       const excludedTaskIds = new Set(
-        scheduleBlocks
-          .filter((b) => b.includeInWorkingTime === false && b.linkedTaskId)
-          .map((b) => b.linkedTaskId as string)
+        Array.from(taskHasExcludedBlock).filter((tid) => !taskHasIncludedBlock.has(tid))
       );
 
       // 2. Sum durations from Time Sessions
@@ -818,13 +982,20 @@ export function calculateGoalProgress(
 
         const isDirectGoal = s.linkedGoalId === goal.id;
         const isLinkedTask = Boolean(s.linkedTaskId && explicitlyLinkedTaskIds.has(s.linkedTaskId));
-        const isLinkedBlock = Boolean(s.linkedScheduleBlockId && explicitlyLinkedBlockIds.has(s.linkedScheduleBlockId));
+        const isLinkedBlock = Boolean(
+          s.linkedScheduleBlockId &&
+            (explicitlyLinkedBlockIds.has(s.linkedScheduleBlockId) ||
+              matchedByNameBlockIds.has(s.linkedScheduleBlockId))
+        );
         const isLinkedHabit = Boolean(s.linkedHabitId && explicitlyLinkedHabitIds.has(s.linkedHabitId));
         const isAssignedToOtherGoal = Boolean(s.linkedGoalId && s.linkedGoalId !== goal.id);
-        const isCategoryMatch = !isAssignedToOtherGoal && Boolean(
-          (goal.linkedCategories && goal.linkedCategories.length > 0 && goal.linkedCategories.includes(s.category)) ||
-          (!hasExplicitLinks && goal.category && s.category === goal.category)
-        );
+        const isCategoryMatch =
+          allowExplicitCategories &&
+          !isAssignedToOtherGoal &&
+          Boolean(
+            (goal.linkedCategories && goal.linkedCategories.length > 0 && goal.linkedCategories.includes(s.category)) ||
+              (allowCategoryFallback && goal.category && s.category === goal.category)
+          );
 
         if (isDirectGoal || isLinkedTask || isLinkedBlock || isLinkedHabit || isCategoryMatch) {
           seenSessions.add(s.id);
@@ -840,8 +1011,10 @@ export function calculateGoalProgress(
       }
 
       // 3. Process explicit Tasks' recorded actual duration or completion planned duration without double counting
+      const remainingTaskCreditToDeduct = new Map<string, number>();
       for (const t of tasks) {
         if (!explicitlyLinkedTaskIds.has(t.id)) continue;
+        if (t.status === 'cancelled') continue;
         if (excludedTaskIds.has(t.id)) continue;
 
         const sessionMins = sessionMinutesByTask.get(t.id) || 0;
@@ -851,27 +1024,51 @@ export function calculateGoalProgress(
         }
 
         if (taskCredited > sessionMins) {
-          totalMinutes += (taskCredited - sessionMins);
+          totalMinutes += taskCredited - sessionMins;
         }
+        remainingTaskCreditToDeduct.set(t.id, Math.max(taskCredited, sessionMins));
       }
 
-      // 4. Process schedule blocks linked to goal, linked tasks, or matching goal title
+      // 4. Process schedule blocks linked to goal, linked tasks, or matching configured task names/aliases
+      const seenBlockIds = new Set<string>();
       for (const b of scheduleBlocks) {
-        if (b.includeInWorkingTime === false) continue; // Excluded from working time!
+        if (b.status === 'cancelled') continue;
+        if (seenBlockIds.has(b.id)) continue;
 
         if (goal.startDate && b.date && b.date < goal.startDate) continue;
         if (goal.targetDate && b.date && b.date > goal.targetDate) continue;
 
         const isBlockDirectGoal = b.linkedGoalId === goal.id || explicitlyLinkedBlockIds.has(b.id);
         const isBlockLinkedTask = Boolean(b.linkedTaskId && explicitlyLinkedTaskIds.has(b.linkedTaskId));
-        const isBlockTitleMatch = !hasExplicitLinks && b.title.trim().toLowerCase() === goal.title.trim().toLowerCase();
+        const isBlockMatchedByName = matchedByNameBlockIds.has(b.id);
+        const isBlockTitleMatch =
+          !hasExplicitLinks &&
+          goal.syncMethod !== 'manual_links' &&
+          normalizeActivityName(b.title) === normalizeActivityName(goal.title);
         const isAssignedToOtherGoal = Boolean(b.linkedGoalId && b.linkedGoalId !== goal.id);
-        const isBlockCategoryMatch = !isAssignedToOtherGoal && Boolean(
-          (goal.linkedCategories && goal.linkedCategories.length > 0 && goal.linkedCategories.includes(b.category)) ||
-          (!hasExplicitLinks && goal.category && b.category === goal.category)
-        );
+        const isBlockCategoryMatch =
+          allowExplicitCategories &&
+          !isAssignedToOtherGoal &&
+          Boolean(
+            (goal.linkedCategories && goal.linkedCategories.length > 0 && goal.linkedCategories.includes(b.category)) ||
+              (allowCategoryFallback && goal.category && b.category === goal.category)
+          );
 
-        if (isBlockDirectGoal || isBlockLinkedTask || isBlockTitleMatch || isBlockCategoryMatch) {
+        if (
+          isBlockDirectGoal ||
+          isBlockLinkedTask ||
+          isBlockMatchedByName ||
+          isBlockTitleMatch ||
+          isBlockCategoryMatch
+        ) {
+          seenBlockIds.add(b.id);
+          matchedScheduleBlockIds.push(b.id);
+
+          // Excluded from working time -> visible as matched record if needed, but 0 credited duration!
+          if (b.includeInWorkingTime === false) {
+            continue;
+          }
+
           const matchingSessions = timeSessions.filter(
             (s) =>
               (s.linkedScheduleBlockId === b.id || (b.linkedTaskId && s.linkedTaskId === b.linkedTaskId)) &&
@@ -886,27 +1083,31 @@ export function calculateGoalProgress(
 
           let blockCredited = 0;
           if (b.status === 'completed') {
+            completedMatchedRecordsCount++;
             blockCredited = actualWorked > 0 ? actualWorked : planned;
+          } else if (b.date && b.date > referenceDateStr && b.isRecurring) {
+            // Do not prematurely credit uncompleted future recurring occurrences
+            blockCredited = 0;
           } else {
             blockCredited = actualWorked;
           }
 
           if (b.linkedTaskId && explicitlyLinkedTaskIds.has(b.linkedTaskId)) {
-            const linkedTask = tasks.find((t) => t.id === b.linkedTaskId);
-            const taskActual = linkedTask?.actualDuration || 0;
-            const taskEstimated = linkedTask?.status === 'completed' ? (linkedTask?.estimatedDuration || 0) : 0;
-            const taskAlreadyContributed = Math.max(taskActual, taskEstimated, blockSessionMins);
-
-            if (blockCredited > taskAlreadyContributed) {
-              totalMinutes += (blockCredited - taskAlreadyContributed);
+            const remainingTaskCredit = remainingTaskCreditToDeduct.get(b.linkedTaskId) || 0;
+            const deduct = Math.min(blockCredited, remainingTaskCredit);
+            remainingTaskCreditToDeduct.set(b.linkedTaskId, remainingTaskCredit - deduct);
+            if (blockCredited > deduct) {
+              totalMinutes += blockCredited - deduct;
             }
           } else {
             if (blockCredited > blockSessionMins) {
-              totalMinutes += (blockCredited - blockSessionMins);
+              totalMinutes += blockCredited - blockSessionMins;
             }
           }
         }
       }
+
+      totalEligibleActualMinutes = totalMinutes;
 
       // Convert to hours if goal unit is hours
       const unitLower = (goal.unit || '').toLowerCase().trim();
@@ -978,9 +1179,18 @@ export function calculateGoalProgress(
 
   const target = goal.targetValue > 0 ? goal.targetValue : 1;
   const rawPct = (currentValue / target) * 100;
+  // Never falsify or fabricate percentage when manually completed below target
   const percentage = Math.min(100, Math.max(0, Math.round(rawPct * 100) / 100));
   const remaining = Math.max(0, Math.round((target - currentValue) * 100) / 100);
-  const isCompleted = currentValue >= target;
+  const targetAchieved = currentValue >= target;
+
+  // Evaluate intelligent goal status (passing targetAchieved as isCompleted threshold)
+  const evaluatedStatus = evaluateGoalStatus(
+    goal,
+    { currentValue, isCompleted: targetAchieved },
+    referenceDateStr
+  );
+  const isCompleted = evaluatedStatus === 'completed';
 
   // Pace status calculation
   let paceStatus: 'ahead' | 'on_track' | 'behind' | 'completed' | 'not_started' = 'not_started';
@@ -991,7 +1201,7 @@ export function calculateGoalProgress(
   } else if (goal.startDate && goal.targetDate) {
     const start = parseDate(goal.startDate).getTime();
     const end = parseDate(goal.targetDate).getTime();
-    const now = new Date().getTime();
+    const now = parseDate(referenceDateStr).getTime();
     const totalDuration = end - start;
     const elapsed = now - start;
 
@@ -1008,13 +1218,6 @@ export function calculateGoalProgress(
     }
   }
 
-  // Evaluate intelligent goal status
-  const evaluatedStatus = evaluateGoalStatus(
-    goal,
-    { currentValue, isCompleted },
-    referenceDateStr
-  );
-
   let daysOverdue: number | undefined;
   if (evaluatedStatus === 'failed' && goal.targetDate && referenceDateStr > goal.targetDate) {
     const dTarget = parseDate(goal.targetDate).getTime();
@@ -1022,16 +1225,361 @@ export function calculateGoalProgress(
     daysOverdue = Math.max(1, Math.round((dRef - dTarget) / (1000 * 60 * 60 * 24)));
   }
 
+  const completionType: GoalCompletionType | undefined = isCompleted
+    ? goal.completionType || (goal.completedByAction ? 'manual' : 'automatic')
+    : undefined;
+
   return {
     targetValue: goal.targetValue || 1,
     currentValue,
     percentage,
     remaining,
     isCompleted,
+    targetAchieved,
     paceStatus,
     status: evaluatedStatus,
+    completionType,
+    completedAt: isCompleted ? goal.completedAt : undefined,
+    totalEligibleActualMinutes,
+    matchedScheduleBlockIds,
+    matchedRecordsCount: matchedScheduleBlockIds.length,
+    completedMatchedRecordsCount,
     daysOverdue,
     deadlineDate: goal.targetDate,
+  };
+}
+
+/**
+ * Builds structured GoalActivityLink metadata preserving original linkedAt timestamps.
+ */
+export function buildGoalActivityLinks(
+  goalId: string,
+  scheduleBlockIds: string[],
+  taskIds: string[],
+  existingLinks: GoalActivityLink[] = [],
+  nowIso: string = new Date().toISOString()
+): GoalActivityLink[] {
+  const existingMap = new Map<string, GoalActivityLink>();
+  existingLinks.forEach((l) => {
+    existingMap.set(`${l.sourceType}:${l.activityId}`, l);
+  });
+
+  const links: GoalActivityLink[] = [];
+  const seen = new Set<string>();
+
+  scheduleBlockIds.forEach((id) => {
+    const key = `planner:${id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const prev = existingMap.get(key);
+    links.push(prev || { goalId, activityId: id, sourceType: 'planner', linkedAt: nowIso });
+  });
+
+  taskIds.forEach((id) => {
+    const key = `task:${id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const prev = existingMap.get(key);
+    links.push(prev || { goalId, activityId: id, sourceType: 'task', linkedAt: nowIso });
+  });
+
+  return links;
+}
+
+/**
+ * Prepares the idempotent database patch for completing a goal (Manual or Automatic).
+ * Preserves actual measured progressAtCompletion without fabricating missing progress.
+ */
+export function prepareGoalCompletionPatch(
+  goal: Goal,
+  progress: { currentValue: number; targetValue: number },
+  completionType: GoalCompletionType,
+  nowIso: string = new Date().toISOString(),
+  notes?: string
+): Partial<Goal> {
+  const history = Array.isArray(goal.completionHistory) ? [...goal.completionHistory] : [];
+
+  // Prevent duplicate open completion entries if already completed without a subsequent reopen
+  const lastEvent = history[history.length - 1];
+  const alreadyCompletedOpen =
+    goal.status === 'completed' && lastEvent && !lastEvent.reopenedAt;
+
+  if (!alreadyCompletedOpen) {
+    const newEvent: GoalCompletionEvent = {
+      id: `gcomp-${goal.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      goalId: goal.id,
+      goalTitle: goal.title,
+      completionType,
+      completedAt: nowIso,
+      progressAtCompletion: progress.currentValue,
+      targetAtCompletion: progress.targetValue || goal.targetValue,
+      unit: goal.unit,
+      notes,
+    };
+    history.push(newEvent);
+  }
+
+  return {
+    status: 'completed',
+    completionType,
+    completedAt: alreadyCompletedOpen ? goal.completedAt || nowIso : nowIso,
+    completedByAction: completionType === 'manual',
+    progressAtCompletion: progress.currentValue,
+    targetAtCompletion: progress.targetValue || goal.targetValue,
+    completionHistory: history,
+    updatedAt: nowIso,
+  };
+}
+
+/**
+ * Prepares the database patch to reopen a completed goal while preserving historical completion events.
+ */
+export function prepareGoalReopenPatch(
+  goal: Goal,
+  referenceDateStr: string = getTodayDateString(),
+  nowIso: string = new Date().toISOString()
+): Partial<Goal> {
+  const history = Array.isArray(goal.completionHistory)
+    ? goal.completionHistory.map((ev, idx, arr) =>
+        idx === arr.length - 1 && !ev.reopenedAt ? { ...ev, reopenedAt: nowIso } : ev
+      )
+    : [];
+
+  let nextStatus: GoalStatus = 'active';
+  if (goal.startDate && referenceDateStr < goal.startDate) {
+    nextStatus = 'upcoming';
+  } else if (goal.targetDate && referenceDateStr > goal.targetDate) {
+    nextStatus = 'failed';
+  }
+
+  return {
+    status: nextStatus,
+    completionType: undefined,
+    completedAt: undefined,
+    completedByAction: false,
+    completionHistory: history,
+    updatedAt: nowIso,
+  };
+}
+
+export interface UnifiedActivityItem {
+  id: string;
+  title: string;
+  sourceType: 'planner' | 'task';
+  category: string;
+  date?: string;
+  startTime?: string;
+  endTime?: string;
+  timeRange?: string;
+  endsNextDay?: boolean;
+  isRecurring?: boolean;
+  recurrenceRule?: ScheduleBlock['recurrenceRule'];
+  status: string;
+  isCompleted: boolean;
+  actualDurationMinutes: number;
+  plannedDurationMinutes: number;
+  includeInWorkingTime: boolean;
+  isLinked: boolean;
+  linkedGoalId?: string;
+  linkedTaskId?: string;
+}
+
+/**
+ * Single source of truth activity formatter from ScheduleBlocks & Tasks.
+ */
+export function buildUnifiedActivityItems(params: {
+  scheduleBlocks: ScheduleBlock[];
+  tasks: Task[];
+  timeSessions: TimeSession[];
+  linkedScheduleBlockIds: string[];
+  linkedTaskIds: string[];
+}): UnifiedActivityItem[] {
+  const { scheduleBlocks, tasks, timeSessions, linkedScheduleBlockIds, linkedTaskIds } = params;
+  const blockIdSet = new Set(linkedScheduleBlockIds);
+  const taskIdSet = new Set(linkedTaskIds);
+  const list: UnifiedActivityItem[] = [];
+
+  scheduleBlocks.forEach((b) => {
+    if (b.status === 'cancelled') return;
+
+    const matchingSessions = timeSessions.filter(
+      (s) => s.linkedScheduleBlockId === b.id || (b.linkedTaskId && s.linkedTaskId === b.linkedTaskId)
+    );
+    const timerMins = matchingSessions.reduce((sum, s) => sum + s.durationMinutes, 0);
+    const planned = b.plannedDuration || calculateScheduleDuration(b.startTime, b.endTime, b.endsNextDay);
+    const actualWorked = timerMins > 0 ? timerMins : (b.actualDuration || 0);
+    const eligibleActual =
+      b.status === 'completed'
+        ? actualWorked > 0
+          ? actualWorked
+          : planned
+        : actualWorked;
+
+    list.push({
+      id: b.id,
+      title: b.title,
+      sourceType: 'planner',
+      category: b.category,
+      date: b.date,
+      startTime: b.startTime,
+      endTime: b.endTime,
+      timeRange: `${b.startTime} – ${b.endTime}`,
+      endsNextDay: b.endsNextDay,
+      isRecurring: b.isRecurring,
+      recurrenceRule: b.recurrenceRule,
+      status: b.status,
+      isCompleted: b.status === 'completed',
+      actualDurationMinutes: eligibleActual,
+      plannedDurationMinutes: planned,
+      includeInWorkingTime: b.includeInWorkingTime !== false,
+      isLinked: blockIdSet.has(b.id),
+      linkedGoalId: b.linkedGoalId,
+      linkedTaskId: b.linkedTaskId,
+    });
+  });
+
+  tasks.forEach((t) => {
+    if (t.status === 'cancelled') return;
+
+    const sessionMins = timeSessions
+      .filter((s) => s.linkedTaskId === t.id)
+      .reduce((sum, s) => sum + s.durationMinutes, 0);
+
+    const actualWorked = sessionMins > 0 ? sessionMins : (t.actualDuration || 0);
+    const eligibleActual =
+      t.status === 'completed'
+        ? actualWorked > 0
+          ? actualWorked
+          : t.estimatedDuration || 0
+        : actualWorked;
+
+    list.push({
+      id: t.id,
+      title: t.title,
+      sourceType: 'task',
+      category: t.category,
+      date: t.dueDate,
+      status: t.status,
+      isCompleted: t.status === 'completed',
+      actualDurationMinutes: eligibleActual,
+      plannedDurationMinutes: t.estimatedDuration || 0,
+      includeInWorkingTime: true,
+      isLinked: taskIdSet.has(t.id),
+      linkedGoalId: t.linkedGoalId,
+    });
+  });
+
+  return list;
+}
+
+export interface GoalSyncReconciliationResult {
+  reconciledBlockIds: string[];
+  reconciledTaskIds: string[];
+  fetchedPlannerCount: number;
+  fetchedTasksCount: number;
+  alreadyLinkedCount: number;
+  newlyAvailableCount: number;
+  removedOrphanCount: number;
+  progress: GoalProgressResult;
+}
+
+/**
+ * Central reconciliation helper used by Sync Activities & live state synchronization.
+ * Safely merges bidirectional ID links, prunes dangling IDs of deleted activities
+ * without resetting progress or causing duplicates, and computes unified progress.
+ */
+export function reconcileGoalActivityLinks(params: {
+  goal: Goal;
+  selectedBlockIds?: string[];
+  selectedTaskIds?: string[];
+  scheduleBlocks: ScheduleBlock[];
+  tasks: Task[];
+  timeSessions: TimeSession[];
+  occurrences: HabitOccurrence[];
+  milestones: GoalMilestone[];
+  referenceDateStr?: string;
+}): GoalSyncReconciliationResult {
+  const {
+    goal,
+    selectedBlockIds,
+    selectedTaskIds,
+    scheduleBlocks,
+    tasks,
+    timeSessions,
+    occurrences,
+    milestones,
+    referenceDateStr = getTodayDateString(),
+  } = params;
+
+  const liveBlockIds = new Set(scheduleBlocks.filter((b) => b.status !== 'cancelled').map((b) => b.id));
+  const liveTaskIds = new Set(tasks.filter((t) => t.status !== 'cancelled').map((t) => t.id));
+
+  const baseBlockIds = selectedBlockIds ?? (Array.isArray(goal.linkedScheduleBlockIds) ? goal.linkedScheduleBlockIds : []);
+  const baseTaskIds = selectedTaskIds ?? (Array.isArray(goal.linkedTaskIds) ? goal.linkedTaskIds : []);
+
+  const reconciledBlockSet = new Set<string>();
+  let removedOrphanCount = 0;
+
+  baseBlockIds.forEach((id) => {
+    if (liveBlockIds.has(id)) {
+      reconciledBlockSet.add(id);
+    } else {
+      removedOrphanCount++;
+    }
+  });
+  scheduleBlocks.forEach((b) => {
+    if (b.status !== 'cancelled' && b.linkedGoalId === goal.id) {
+      reconciledBlockSet.add(b.id);
+    }
+  });
+
+  const reconciledTaskSet = new Set<string>();
+  baseTaskIds.forEach((id) => {
+    if (liveTaskIds.has(id)) {
+      reconciledTaskSet.add(id);
+    } else {
+      removedOrphanCount++;
+    }
+  });
+  tasks.forEach((t) => {
+    if (t.status !== 'cancelled' && t.linkedGoalId === goal.id) {
+      reconciledTaskSet.add(t.id);
+    }
+  });
+
+  const reconciledBlockIds = Array.from(reconciledBlockSet);
+  const reconciledTaskIds = Array.from(reconciledTaskSet);
+
+  const syntheticGoal: Goal = {
+    ...goal,
+    linkedScheduleBlockIds: reconciledBlockIds,
+    linkedTaskIds: reconciledTaskIds,
+  };
+
+  const progress = calculateGoalProgress(
+    syntheticGoal,
+    timeSessions,
+    tasks,
+    occurrences,
+    milestones,
+    scheduleBlocks,
+    referenceDateStr
+  );
+
+  const fetchedPlannerCount = liveBlockIds.size;
+  const fetchedTasksCount = liveTaskIds.size;
+  const alreadyLinkedCount = reconciledBlockIds.length + reconciledTaskIds.length;
+  const newlyAvailableCount = Math.max(0, fetchedPlannerCount + fetchedTasksCount - alreadyLinkedCount);
+
+  return {
+    reconciledBlockIds,
+    reconciledTaskIds,
+    fetchedPlannerCount,
+    fetchedTasksCount,
+    alreadyLinkedCount,
+    newlyAvailableCount,
+    removedOrphanCount,
+    progress,
   };
 }
 
@@ -1100,12 +1648,19 @@ export function analyzeGoalFailure(
 
   const explicitlyLinkedBlockIds = new Set(goal.linkedScheduleBlockIds || []);
   scheduleBlocks.forEach((b) => {
-    if (b.linkedGoalId === goal.id) explicitlyLinkedBlockIds.add(b.id);
+    if (b.linkedGoalId === goal.id || doesBlockMatchGoalByName(b.title, goal)) {
+      if (
+        (!goal.startDate || !b.date || b.date >= goal.startDate) &&
+        (!goal.targetDate || !b.date || b.date <= goal.targetDate)
+      ) {
+        explicitlyLinkedBlockIds.add(b.id);
+      }
+    }
   });
 
   const linkedTasks = tasks.filter((t) => explicitlyLinkedTaskIds.has(t.id));
   const linkedBlocks = scheduleBlocks.filter(
-    (b) => explicitlyLinkedBlockIds.has(b.id) && b.includeInWorkingTime !== false
+    (b) => b.status !== 'cancelled' && explicitlyLinkedBlockIds.has(b.id) && b.includeInWorkingTime !== false
   );
   const relevantSessions = timeSessions.filter(
     (s) =>

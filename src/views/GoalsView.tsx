@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Target,
   Plus,
@@ -6,26 +6,30 @@ import {
   CheckCircle2,
   Clock,
   Layers,
-  Sparkles,
   Edit2,
   Trash2,
   Check,
-  TrendingUp,
   AlertTriangle,
   RotateCcw,
   Archive,
   BarChart2,
   Search,
-  Filter,
-  AlertCircle,
-  XCircle,
   Percent,
   ListTodo,
+  Award,
+  History,
+  X,
+  RefreshCw,
 } from 'lucide-react';
 import { useLifeOS } from '../context/LifeOSContext';
-import { Goal, GoalHorizon, GoalStatus } from '../types';
-import { calculateGoalProgress } from '../utils/rules';
-import { formatDuration, getTodayDateString } from '../utils/dateUtils';
+import { GoalHorizon, GoalStatus } from '../types';
+import {
+  calculateGoalProgress,
+  doesBlockMatchGoalByName,
+  getGoalMatchingTaskNames,
+  getMatchingScheduleBlocksForGoal,
+} from '../utils/rules';
+import { getTodayDateString, formatDuration } from '../utils/dateUtils';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { GoalModal } from '../components/GoalModal';
 import { GoalFailureModal } from '../components/GoalFailureModal';
@@ -37,13 +41,15 @@ export const GoalsView: React.FC = () => {
   const {
     goals,
     tasks,
-    habits,
     scheduleBlocks,
     timeSessions,
     occurrences,
     milestones,
     deleteGoal,
     archiveGoal,
+    completeGoal,
+    reopenGoal,
+    syncGoalsWithActivities,
     addMilestone,
     toggleMilestone,
     deleteMilestone,
@@ -53,17 +59,30 @@ export const GoalsView: React.FC = () => {
   const [activeHorizon, setActiveHorizon] = useState<GoalHorizon | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const [selectedGoal, setSelectedGoal] = useState<Goal | null>(null);
+  // Store IDs instead of object snapshots so Inspector and Modals always reflect live state
+  const [selectedGoalId, setSelectedGoalId] = useState<string | null>(null);
   const [deleteGoalId, setDeleteGoalId] = useState<string | null>(null);
-  const [goalToEdit, setGoalToEdit] = useState<Goal | null>(null);
+  const [goalToEditId, setGoalToEditId] = useState<string | null>(null);
   const [isGoalModalOpen, setIsGoalModalOpen] = useState(false);
 
+  // Manual Completion & Reopen Confirmation State
+  const [completeConfirmGoalId, setCompleteConfirmGoalId] = useState<string | null>(null);
+  const [reopenConfirmGoalId, setReopenConfirmGoalId] = useState<string | null>(null);
+  const [feedbackBanner, setFeedbackBanner] = useState<{ message: string; type: 'success' | 'info' } | null>(null);
+
   // Failure Analysis & Retry Modals
-  const [goalToAnalyze, setGoalToAnalyze] = useState<Goal | null>(null);
-  const [goalToRetry, setGoalToRetry] = useState<Goal | null>(null);
+  const [goalToAnalyzeId, setGoalToAnalyzeId] = useState<string | null>(null);
+  const [goalToRetryId, setGoalToRetryId] = useState<string | null>(null);
 
   // New milestone form
   const [newMilestoneTitle, setNewMilestoneTitle] = useState('');
+
+  const selectedGoal = useMemo(() => goals.find((g) => g.id === selectedGoalId) || null, [goals, selectedGoalId]);
+  const goalToEdit = useMemo(() => goals.find((g) => g.id === goalToEditId) || null, [goals, goalToEditId]);
+  const goalToAnalyze = useMemo(() => goals.find((g) => g.id === goalToAnalyzeId) || null, [goals, goalToAnalyzeId]);
+  const goalToRetry = useMemo(() => goals.find((g) => g.id === goalToRetryId) || null, [goals, goalToRetryId]);
+  const completeConfirmGoal = useMemo(() => goals.find((g) => g.id === completeConfirmGoalId) || null, [goals, completeConfirmGoalId]);
+  const reopenConfirmGoal = useMemo(() => goals.find((g) => g.id === reopenConfirmGoalId) || null, [goals, reopenConfirmGoalId]);
 
   // Calculate live progress & intelligent deadline status for every goal
   const todayStr = getTodayDateString();
@@ -150,8 +169,8 @@ export const GoalsView: React.FC = () => {
   const handleDeleteGoal = async () => {
     if (deleteGoalId) {
       await deleteGoal(deleteGoalId);
-      if (selectedGoal?.id === deleteGoalId) {
-        setSelectedGoal(null);
+      if (selectedGoalId === deleteGoalId) {
+        setSelectedGoalId(null);
       }
       setDeleteGoalId(null);
     }
@@ -159,12 +178,36 @@ export const GoalsView: React.FC = () => {
 
   const handleArchiveGoal = async (id: string) => {
     await archiveGoal(id);
-    if (selectedGoal?.id === id) {
-      setSelectedGoal(null);
+    if (selectedGoalId === id) {
+      setSelectedGoalId(null);
     }
-    if (goalToAnalyze?.id === id) {
-      setGoalToAnalyze(null);
+    if (goalToAnalyzeId === id) {
+      setGoalToAnalyzeId(null);
     }
+  };
+
+  const handleConfirmCompleteGoal = async () => {
+    if (!completeConfirmGoal) return;
+    const targetTitle = completeConfirmGoal.title;
+    const targetId = completeConfirmGoal.id;
+    setCompleteConfirmGoalId(null);
+    await completeGoal(targetId);
+    setFeedbackBanner({
+      message: `Congratulations! You completed ${targetTitle}.`,
+      type: 'success',
+    });
+  };
+
+  const handleConfirmReopenGoal = async () => {
+    if (!reopenConfirmGoal) return;
+    const targetTitle = reopenConfirmGoal.title;
+    const targetId = reopenConfirmGoal.id;
+    setReopenConfirmGoalId(null);
+    await reopenGoal(targetId);
+    setFeedbackBanner({
+      message: `Goal "${targetTitle}" has been reopened.`,
+      type: 'info',
+    });
   };
 
   return (
@@ -184,7 +227,7 @@ export const GoalsView: React.FC = () => {
 
         <button
           onClick={() => {
-            setGoalToEdit(null);
+            setGoalToEditId(null);
             setIsGoalModalOpen(true);
           }}
           className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-sm shadow-indigo-950 transition-colors self-start sm:self-auto"
@@ -193,6 +236,33 @@ export const GoalsView: React.FC = () => {
           <span>New Goal</span>
         </button>
       </div>
+
+      {/* Feedback Banner on Completion / Reopen */}
+      {feedbackBanner && (
+        <div
+          className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 text-xs animate-in fade-in duration-150 ${
+            feedbackBanner.type === 'success'
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+              : 'bg-indigo-500/10 border-indigo-500/30 text-indigo-300'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 font-semibold">
+            {feedbackBanner.type === 'success' ? (
+              <Award className="w-4 h-4 text-emerald-400 shrink-0" />
+            ) : (
+              <RotateCcw className="w-4 h-4 text-indigo-400 shrink-0" />
+            )}
+            <span>{feedbackBanner.message}</span>
+          </div>
+          <button
+            onClick={() => setFeedbackBanner(null)}
+            className="p-1 rounded-lg hover:bg-black/20 text-current opacity-70 hover:opacity-100"
+            aria-label="Dismiss notification"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* PROBLEM 6: High-Level Goal Dashboard Summary Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
@@ -372,6 +442,10 @@ export const GoalsView: React.FC = () => {
                 isCompleted: false,
                 paceStatus: 'not_started' as const,
                 status: 'active' as GoalStatus,
+                totalEligibleActualMinutes: 0,
+                matchedScheduleBlockIds: [] as string[],
+                matchedRecordsCount: 0,
+                completedMatchedRecordsCount: 0,
                 daysOverdue: undefined as number | undefined,
                 deadlineDate: goal.targetDate,
               };
@@ -379,20 +453,25 @@ export const GoalsView: React.FC = () => {
               const isFailed = prog.status === 'failed';
               const isCompleted = prog.status === 'completed';
               const isUpcoming = prog.status === 'upcoming';
+              const isArchived = prog.status === 'archived' || Boolean(goal.isArchived);
               const isSelected = selectedGoal?.id === goal.id;
-              const goalMilestones = milestones.filter((m) => m.goalId === goal.id);
+              const completionMode = goal.completionType || (goal.completedByAction ? 'manual' : isCompleted ? 'automatic' : undefined);
 
               return (
                 <div
                   key={goal.id}
-                  onClick={() => setSelectedGoal(goal)}
+                  onClick={() => setSelectedGoalId(goal.id)}
                   className={`p-5 rounded-2xl border cursor-pointer transition-all space-y-3.5 ${
                     isSelected
                       ? isFailed
                         ? 'bg-neutral-900 border-rose-500/60 shadow-md shadow-rose-950/20'
+                        : isCompleted
+                        ? 'bg-neutral-900 border-emerald-500/60 shadow-md shadow-emerald-950/20'
                         : 'bg-neutral-900 border-indigo-500/60 shadow-md shadow-indigo-950/20'
                       : isFailed
                       ? 'bg-rose-950/10 border-rose-500/30 hover:border-rose-500/50'
+                      : isCompleted
+                      ? 'bg-emerald-950/10 border-emerald-500/25 hover:border-emerald-500/45'
                       : 'bg-neutral-900/80 border-neutral-800 hover:border-neutral-700'
                   }`}
                 >
@@ -414,6 +493,12 @@ export const GoalsView: React.FC = () => {
                         >
                           {prog.status}
                         </span>
+
+                        {isCompleted && completionMode && (
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+                            {completionMode === 'manual' ? 'Manually completed' : 'Automatically completed'}
+                          </span>
+                        )}
 
                         <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-neutral-800 text-neutral-300">
                           {goal.horizon}
@@ -443,6 +528,19 @@ export const GoalsView: React.FC = () => {
                             Attempt 2+
                           </span>
                         )}
+
+                        {(() => {
+                          const matchNames = getGoalMatchingTaskNames(goal);
+                          if (matchNames.length === 0) return null;
+                          return (
+                            <span
+                              className="text-[10px] px-2 py-0.5 rounded-md bg-indigo-950 text-indigo-300 border border-indigo-500/30 font-semibold"
+                              title={`Auto-syncs Daily Planner tasks matching: ${matchNames.join(', ')}`}
+                            >
+                              Sync: &ldquo;{matchNames[0]}&rdquo;{matchNames.length > 1 ? ` +${matchNames.length - 1}` : ''}
+                            </span>
+                          );
+                        })()}
                       </div>
 
                       <h3 className="text-base font-bold text-neutral-100">{goal.title}</h3>
@@ -500,18 +598,48 @@ export const GoalsView: React.FC = () => {
                       )}
                       <span>•</span>
                       <span>
-                        {(goal.linkedScheduleBlockIds || []).length} blocks, {(goal.linkedTaskIds || []).length} tasks
+                        {Math.max((goal.linkedScheduleBlockIds || []).length, prog.matchedRecordsCount || 0)} planner records, {(goal.linkedTaskIds || []).length} tasks
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      {/* Failed Goal Actions (PROBLEM 2 & 5) */}
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                      {/* Manual Goal Completion Button */}
+                      {!isCompleted && !isArchived && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCompleteConfirmGoalId(goal.id);
+                          }}
+                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-xs font-semibold transition-colors cursor-pointer"
+                          title="Mark this goal as completed"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Mark Completed</span>
+                        </button>
+                      )}
+
+                      {/* Reopen Completed Goal Button */}
+                      {isCompleted && !isArchived && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setReopenConfirmGoalId(goal.id);
+                          }}
+                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-neutral-800 hover:bg-neutral-750 text-indigo-300 border border-neutral-700 text-xs font-semibold transition-colors cursor-pointer"
+                          title="Reopen this completed goal"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Reopen Goal</span>
+                        </button>
+                      )}
+
+                      {/* Failed Goal Actions */}
                       {isFailed && (
                         <>
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              setGoalToAnalyze(goal);
+                              setGoalToAnalyzeId(goal.id);
                             }}
                             className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-xs font-semibold transition-colors"
                             title="Analyse Why This Goal Failed"
@@ -523,7 +651,7 @@ export const GoalsView: React.FC = () => {
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              setGoalToRetry(goal);
+                              setGoalToRetryId(goal.id);
                             }}
                             className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-xs transition-colors"
                             title="Retry Goal with New Deadline"
@@ -537,7 +665,7 @@ export const GoalsView: React.FC = () => {
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          setGoalToEdit(goal);
+                          setGoalToEditId(goal.id);
                           setIsGoalModalOpen(true);
                         }}
                         className="p-1 rounded text-neutral-500 hover:text-indigo-400 hover:bg-neutral-800 transition-colors"
@@ -581,7 +709,7 @@ export const GoalsView: React.FC = () => {
             <div className="p-5 rounded-2xl bg-neutral-900/90 border border-neutral-800 space-y-5">
               <div className="flex items-start justify-between">
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
                       Goal Inspector
                     </span>
@@ -590,13 +718,18 @@ export const GoalsView: React.FC = () => {
                         FAILED
                       </span>
                     )}
+                    {goalProgressMap.get(selectedGoal.id)?.status === 'completed' && (
+                      <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                        COMPLETED
+                      </span>
+                    )}
                   </div>
                   <h3 className="text-base font-bold text-neutral-100 mt-0.5">{selectedGoal.title}</h3>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => {
-                      setGoalToEdit(selectedGoal);
+                      setGoalToEditId(selectedGoal.id);
                       setIsGoalModalOpen(true);
                     }}
                     className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-neutral-800 hover:bg-neutral-750 text-indigo-400 text-xs font-semibold border border-neutral-700 transition-colors"
@@ -606,7 +739,7 @@ export const GoalsView: React.FC = () => {
                     <span>Edit</span>
                   </button>
                   <button
-                    onClick={() => setSelectedGoal(null)}
+                    onClick={() => setSelectedGoalId(null)}
                     className="text-xs text-neutral-400 hover:text-neutral-200"
                   >
                     Close
@@ -618,12 +751,19 @@ export const GoalsView: React.FC = () => {
               {(() => {
                 const prog = goalProgressMap.get(selectedGoal.id);
                 const isFailed = prog?.status === 'failed';
+                const isCompleted = prog?.status === 'completed';
+                const isArchived = prog?.status === 'archived' || Boolean(selectedGoal.isArchived);
+                const completionMode =
+                  selectedGoal.completionType ||
+                  (selectedGoal.completedByAction ? 'manual' : isCompleted ? 'automatic' : undefined);
 
                 return (
                   <div
                     className={`p-3.5 rounded-xl border space-y-2 text-xs ${
                       isFailed
                         ? 'bg-rose-950/20 border-rose-500/30'
+                        : isCompleted
+                        ? 'bg-emerald-950/15 border-emerald-500/30'
                         : 'bg-neutral-950 border-neutral-850'
                     }`}
                   >
@@ -631,16 +771,34 @@ export const GoalsView: React.FC = () => {
                       <span>Status</span>
                       <span
                         className={`font-bold uppercase tracking-wider text-[11px] ${
-                          isFailed ? 'text-rose-400' : 'text-emerald-400'
+                          isFailed ? 'text-rose-400' : isCompleted ? 'text-emerald-400' : 'text-indigo-400'
                         }`}
                       >
                         {prog?.status}
                       </span>
                     </div>
 
+                    {isCompleted && completionMode && (
+                      <div className="flex justify-between text-neutral-300 text-[11px]">
+                        <span>Completion Type</span>
+                        <span className="font-semibold text-emerald-300">
+                          {completionMode === 'manual' ? 'Manually completed' : 'Automatically completed'}
+                        </span>
+                      </div>
+                    )}
+
+                    {isCompleted && selectedGoal.completedAt && (
+                      <div className="flex justify-between text-neutral-400 text-[11px]">
+                        <span>Completed At</span>
+                        <span className="font-mono text-neutral-200">
+                          {new Date(selectedGoal.completedAt).toLocaleString()}
+                        </span>
+                      </div>
+                    )}
+
                     <div className="flex justify-between text-neutral-300">
                       <span>Progress Achieved</span>
-                      <span className={`font-bold font-mono ${isFailed ? 'text-rose-400' : 'text-indigo-400'}`}>
+                      <span className={`font-bold font-mono ${isFailed ? 'text-rose-400' : isCompleted ? 'text-emerald-400' : 'text-indigo-400'}`}>
                         {prog?.percentage.toFixed(1)}%
                       </span>
                     </div>
@@ -648,7 +806,7 @@ export const GoalsView: React.FC = () => {
                     <div className="flex justify-between text-neutral-400 text-[11px]">
                       <span>Achieved:</span>
                       <span className="font-mono text-neutral-200">
-                        {prog?.currentValue} {selectedGoal.unit}
+                        {prog?.currentValue} / {selectedGoal.targetValue} {selectedGoal.unit}
                       </span>
                     </div>
 
@@ -664,17 +822,67 @@ export const GoalsView: React.FC = () => {
                       <span className="font-mono text-neutral-200">{selectedGoal.targetDate}</span>
                     </div>
 
+                    <div className="flex justify-between text-neutral-400 text-[11px] gap-2">
+                      <span>Planner Sync:</span>
+                      <span className="font-semibold text-indigo-300 text-right">
+                        {(() => {
+                          const matchNames = getGoalMatchingTaskNames(selectedGoal);
+                          if (matchNames.length > 0) {
+                            return matchNames.join(', ');
+                          }
+                          if (selectedGoal.syncMethod === 'category') {
+                            return `Category (${selectedGoal.category})`;
+                          }
+                          return 'Manual Links Only';
+                        })()}
+                      </span>
+                    </div>
+
+                    {selectedGoal.lastSyncedAt && (
+                      <div className="flex justify-between text-neutral-400 text-[11px]">
+                        <span>Last Synced:</span>
+                        <span className="font-mono text-neutral-300">
+                          {new Date(selectedGoal.lastSyncedAt).toLocaleTimeString()}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Inspector Completion / Reopen Actions */}
+                    {!isCompleted && !isArchived && (
+                      <div className="pt-2 flex items-center justify-end gap-2 border-t border-neutral-800/80">
+                        <button
+                          onClick={() => setCompleteConfirmGoalId(selectedGoal.id)}
+                          className="w-full justify-center px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Mark Completed</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {isCompleted && !isArchived && (
+                      <div className="pt-2 flex items-center justify-end gap-2 border-t border-emerald-500/20">
+                        <button
+                          onClick={() => setReopenConfirmGoalId(selectedGoal.id)}
+                          className="w-full justify-center px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-750 text-indigo-300 border border-neutral-700 text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Reopen Goal</span>
+                        </button>
+                      </div>
+                    )}
+
                     {isFailed && (
                       <div className="pt-2 flex items-center justify-end gap-2 border-t border-rose-500/20">
                         <button
-                          onClick={() => setGoalToAnalyze(selectedGoal)}
+                          onClick={() => setGoalToAnalyzeId(selectedGoal.id)}
                           className="px-2.5 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 text-[11px] font-semibold flex items-center gap-1"
                         >
                           <BarChart2 className="w-3 h-3" />
                           <span>Analyse Failure</span>
                         </button>
                         <button
-                          onClick={() => setGoalToRetry(selectedGoal)}
+                          onClick={() => setGoalToRetryId(selectedGoal.id)}
                           className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold flex items-center gap-1"
                         >
                           <RotateCcw className="w-3 h-3" />
@@ -686,44 +894,101 @@ export const GoalsView: React.FC = () => {
                 );
               })()}
 
-              {/* Linked Daily Planner Activities */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-300 flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-sky-400" />
-                    <span>Linked Planner Activities ({(selectedGoal.linkedScheduleBlockIds || []).length})</span>
-                  </h4>
-                </div>
+              {/* Matched & Linked Daily Planner Activities */}
+              {(() => {
+                const matchedBlocks = getMatchingScheduleBlocksForGoal(selectedGoal, scheduleBlocks);
+                const explicitSet = new Set(selectedGoal.linkedScheduleBlockIds || []);
+                return (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-300 flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                        <span>Daily Planner Records ({matchedBlocks.length})</span>
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await syncGoalsWithActivities();
+                          setFeedbackBanner({
+                            message: `Synchronized Daily Planner activities for "${selectedGoal.title}".`,
+                            type: 'info',
+                          });
+                        }}
+                        className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-neutral-800 hover:bg-neutral-750 text-indigo-300 border border-neutral-700 text-[10px] font-semibold"
+                        title="Re-scan Daily Planner records and update goal status"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Sync Now</span>
+                      </button>
+                    </div>
 
-                {(selectedGoal.linkedScheduleBlockIds || []).length === 0 ? (
-                  <p className="text-[11px] text-neutral-500 italic p-3 rounded-xl bg-neutral-950 border border-neutral-850">
-                    No Daily Planner blocks explicitly linked yet. Edit goal to link scheduled activities.
-                  </p>
-                ) : (
-                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                    {scheduleBlocks
-                      .filter((b) => (selectedGoal.linkedScheduleBlockIds || []).includes(b.id))
-                      .map((b) => (
-                        <div
-                          key={b.id}
-                          className="p-2 rounded-xl bg-neutral-950 border border-neutral-850 text-xs flex items-center justify-between"
-                        >
-                          <div>
-                            <span className="font-semibold text-neutral-200 block">{b.title}</span>
-                            <span className="text-[10px] text-neutral-500 font-mono">
-                              {b.date} • {b.startTime}–{b.endTime}
-                            </span>
-                          </div>
-                          <div className="text-right text-[11px] font-mono">
-                            <span className={b.actualDuration > 0 ? 'text-emerald-400 font-semibold' : 'text-neutral-500'}>
-                              {b.actualDuration || 0}m actual
-                            </span>
-                          </div>
-                        </div>
-                      ))}
+                    {matchedBlocks.length === 0 ? (
+                      <p className="text-[11px] text-neutral-500 italic p-3 rounded-xl bg-neutral-950 border border-neutral-850">
+                        No matching Daily Planner blocks in date window yet. Schedule a block matching{' '}
+                        {getGoalMatchingTaskNames(selectedGoal).length > 0
+                          ? `"${getGoalMatchingTaskNames(selectedGoal)[0]}"`
+                          : 'this goal'}
+                        .
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                        {matchedBlocks.map((b) => {
+                          const isDirect = explicitSet.has(b.id) || b.linkedGoalId === selectedGoal.id;
+                          const isNameMatch = doesBlockMatchGoalByName(b.title, selectedGoal);
+                          const isEligibleWork = b.includeInWorkingTime !== false;
+                          const creditedMins =
+                            b.status === 'completed'
+                              ? b.actualDuration > 0
+                                ? b.actualDuration
+                                : b.plannedDuration
+                              : b.actualDuration || 0;
+
+                          return (
+                            <div
+                              key={b.id}
+                              className="p-2.5 rounded-xl bg-neutral-950 border border-neutral-850 text-xs flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-semibold text-neutral-200 truncate">{b.title}</span>
+                                  <span
+                                    className={`text-[9px] px-1.5 py-0.2 rounded font-semibold ${
+                                      isNameMatch
+                                        ? 'bg-indigo-950 text-indigo-300 border border-indigo-500/30'
+                                        : 'bg-neutral-800 text-neutral-300 border border-neutral-700'
+                                    }`}
+                                  >
+                                    {isNameMatch ? (isDirect ? 'Linked + Name Match' : 'Auto-matched') : 'Linked'}
+                                  </span>
+                                  {!isEligibleWork && (
+                                    <span className="text-[9px] px-1.5 py-0.2 rounded bg-neutral-800 text-neutral-400">
+                                      Non-working
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-[10px] text-neutral-500 font-mono">
+                                  {b.date} • {b.startTime}–{b.endTime} • {b.status}
+                                </span>
+                              </div>
+                              <div className="text-right text-[11px] font-mono shrink-0">
+                                <span
+                                  className={
+                                    isEligibleWork && b.status === 'completed' && creditedMins > 0
+                                      ? 'text-emerald-400 font-semibold'
+                                      : 'text-neutral-500'
+                                  }
+                                >
+                                  {isEligibleWork ? formatDuration(creditedMins) : '0m credited'}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                );
+              })()}
 
               {/* Linked Tasks */}
               <div className="space-y-2">
@@ -830,6 +1095,41 @@ export const GoalsView: React.FC = () => {
                   </button>
                 </div>
               </div>
+
+              {/* Completion History Log in Inspector */}
+              {(selectedGoal.completionHistory || []).length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-neutral-800">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-300 flex items-center gap-1.5">
+                    <History className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Completion History ({(selectedGoal.completionHistory || []).length})</span>
+                  </h4>
+                  <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                    {[...(selectedGoal.completionHistory || [])].reverse().map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="p-2 rounded-xl bg-neutral-950 border border-neutral-850 text-[11px] space-y-0.5"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-emerald-300 capitalize">
+                            {ev.completionType} completion
+                          </span>
+                          <span className="font-mono text-neutral-400">
+                            {ev.progressAtCompletion} / {ev.targetAtCompletion} {ev.unit}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-neutral-500 font-mono">
+                          Completed: {new Date(ev.completedAt).toLocaleString()}
+                          {ev.reopenedAt && (
+                            <span className="text-amber-400 ml-2">
+                              • Reopened: {new Date(ev.reopenedAt).toLocaleDateString()}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div className="p-8 rounded-2xl bg-neutral-900/40 border border-neutral-850 text-center space-y-2">
@@ -849,11 +1149,11 @@ export const GoalsView: React.FC = () => {
         goalToEdit={goalToEdit}
         onClose={() => {
           setIsGoalModalOpen(false);
-          setGoalToEdit(null);
+          setGoalToEditId(null);
         }}
       />
 
-      {/* Goal Failure Analysis Modal (PROBLEM 5) */}
+      {/* Goal Failure Analysis Modal */}
       <GoalFailureModal
         isOpen={Boolean(goalToAnalyze)}
         goal={goalToAnalyze}
@@ -862,17 +1162,17 @@ export const GoalsView: React.FC = () => {
         timeSessions={timeSessions}
         occurrences={occurrences}
         milestones={milestones}
-        onClose={() => setGoalToAnalyze(null)}
+        onClose={() => setGoalToAnalyzeId(null)}
         onRetry={(goal) => {
-          setGoalToAnalyze(null);
-          setGoalToRetry(goal);
+          setGoalToAnalyzeId(null);
+          setGoalToRetryId(goal.id);
         }}
         onArchive={(goalId) => {
           handleArchiveGoal(goalId);
         }}
       />
 
-      {/* Goal Retry Modal (PROBLEM 2) */}
+      {/* Goal Retry Modal */}
       <GoalRetryModal
         isOpen={Boolean(goalToRetry)}
         goal={goalToRetry}
@@ -881,12 +1181,32 @@ export const GoalsView: React.FC = () => {
         timeSessions={timeSessions}
         occurrences={occurrences}
         milestones={milestones}
-        onClose={() => setGoalToRetry(null)}
+        onClose={() => setGoalToRetryId(null)}
         onSuccess={(newId) => {
-          // Select the newly created attempt
-          const newlyCreated = goals.find((g) => g.id === newId);
-          if (newlyCreated) setSelectedGoal(newlyCreated);
+          setSelectedGoalId(newId);
         }}
+      />
+
+      {/* Confirm Manual Goal Completion Modal */}
+      <ConfirmModal
+        isOpen={Boolean(completeConfirmGoal)}
+        title="Mark Goal as Completed"
+        message={`Mark ${completeConfirmGoal?.title || ''} as completed?`}
+        confirmLabel="Confirm Completion"
+        cancelLabel="Cancel"
+        onConfirm={handleConfirmCompleteGoal}
+        onCancel={() => setCompleteConfirmGoalId(null)}
+      />
+
+      {/* Confirm Reopen Goal Modal */}
+      <ConfirmModal
+        isOpen={Boolean(reopenConfirmGoal)}
+        title="Reopen Completed Goal"
+        message={`Reopen "${reopenConfirmGoal?.title || ''}"? Prior completion history will be preserved.`}
+        confirmLabel="Reopen Goal"
+        cancelLabel="Cancel"
+        onConfirm={handleConfirmReopenGoal}
+        onCancel={() => setReopenConfirmGoalId(null)}
       />
 
       {/* Confirm Delete Modal */}
