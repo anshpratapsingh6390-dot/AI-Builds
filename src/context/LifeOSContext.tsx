@@ -47,7 +47,6 @@ interface LifeOSContextType {
 
   // Active Timer
   activeTimer: ActiveTimerState | null;
-  timerElapsedSeconds: number;
   startTimer: (opts: { title: string; category: string; linkedTaskId?: string; linkedHabitId?: string; linkedGoalId?: string }) => void;
   pauseTimer: () => void;
   resumeTimer: () => void;
@@ -130,6 +129,7 @@ interface LifeOSContextType {
 }
 
 const LifeOSContext = createContext<LifeOSContextType | null>(null);
+const TimerTickContext = createContext<number>(0);
 
 export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -1691,7 +1691,6 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       selectedDate,
       setSelectedDate,
       activeTimer,
-      timerElapsedSeconds,
       startTimer,
       pauseTimer,
       resumeTimer,
@@ -1761,7 +1760,6 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       loading,
       selectedDate,
       activeTimer,
-      timerElapsedSeconds,
       startTimer,
       pauseTimer,
       resumeTimer,
@@ -1813,7 +1811,11 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ]
   );
 
-  return <LifeOSContext.Provider value={value}>{children}</LifeOSContext.Provider>;
+  return (
+    <LifeOSContext.Provider value={value}>
+      <TimerTickContext.Provider value={timerElapsedSeconds}>{children}</TimerTickContext.Provider>
+    </LifeOSContext.Provider>
+  );
 };
 
 export function useLifeOS() {
@@ -1822,4 +1824,8 @@ export function useLifeOS() {
     throw new Error('useLifeOS must be used within a LifeOSProvider');
   }
   return context;
+}
+
+export function useTimerElapsed(): number {
+  return useContext(TimerTickContext);
 }

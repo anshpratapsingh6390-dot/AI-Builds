@@ -13,7 +13,7 @@
     "postinstall": "node -e \"const fs = require('fs'); ['node_modules/vite/dist/client/client.mjs', 'node_modules/vite/dist/client/bundledDevClient.mjs'].forEach(f => { if (fs.existsSync(f)) { let c = fs.readFileSync(f, 'utf8'); const t = 'ws.send(JSON.stringify(data));'; const r = 'if (ws && typeof ws.send === \\\"function\\\" && ws.readyState === ws.OPEN) { ws.send(JSON.stringify(data)); }'; if (c.includes(t)) { fs.writeFileSync(f, c.replaceAll(t, r), 'utf8'); } } });\""
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
+    "@google/genai": "^3.6.1",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
     "canvas-confetti": "^1.9.4",

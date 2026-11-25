@@ -111,6 +111,16 @@ export interface AIAssistantAction {
   data?: any;
   undoable?: boolean;
   undoData?: any;
+  targetView?: string;
+  undone?: boolean;
+}
+
+export interface AIAgentStep {
+  id: string;
+  toolName: string;
+  label: string;
+  status: 'running' | 'completed' | 'error';
+  detail?: string;
 }
 
 export interface AIAssistantMessage {
@@ -120,6 +130,10 @@ export interface AIAssistantMessage {
   timestamp: string;
   actionsExecuted?: AIAssistantAction[];
   suggestedActions?: string[];
+  agentSteps?: AIAgentStep[];
+  modelUsed?: string;
+  isError?: boolean;
+  retryPrompt?: string;
 }
 
 export interface TimeSession {

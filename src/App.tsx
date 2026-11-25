@@ -21,6 +21,7 @@ import { HistoryView } from './views/HistoryView';
 import { DataSettingsView } from './views/DataSettingsView';
 import { WoliAIView } from './views/WoliAIView';
 import { FloatingAIAssistant } from './components/FloatingAIAssistant';
+import { WoliAIProvider } from './context/WoliAIContext';
 
 import { Trophy, X as CloseIcon, ArrowRight } from 'lucide-react';
 
@@ -41,96 +42,98 @@ function LifeOSContent() {
   }
 
   return (
-    <div className="flex h-screen bg-neutral-950 text-neutral-100 font-sans antialiased overflow-hidden selection:bg-indigo-600 selection:text-white">
-      {/* Global Automatic / Sync Goal Completion Banner */}
-      {recentGoalCompletionAlert && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed top-4 right-4 z-50 max-w-md w-[calc(100vw-2rem)] p-4 rounded-2xl bg-neutral-900 border border-emerald-500/50 shadow-2xl text-neutral-100 space-y-2.5"
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-emerald-950 border border-emerald-500/40 flex items-center justify-center shrink-0">
-                <Trophy className="w-4.5 h-4.5 text-emerald-400" />
-              </div>
-              <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-                  Goal Achieved Automatically
+    <WoliAIProvider currentView={currentView} onNavigate={setCurrentView}>
+      <div className="flex h-screen bg-neutral-950 text-neutral-100 font-sans antialiased overflow-hidden selection:bg-indigo-600 selection:text-white">
+        {/* Global Automatic / Sync Goal Completion Banner */}
+        {recentGoalCompletionAlert && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed top-4 right-4 z-50 max-w-md w-[calc(100vw-2rem)] p-4 rounded-2xl bg-neutral-900 border border-emerald-500/50 shadow-2xl text-neutral-100 space-y-2.5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-950 border border-emerald-500/40 flex items-center justify-center shrink-0">
+                  <Trophy className="w-4.5 h-4.5 text-emerald-400" />
                 </div>
-                <div className="text-sm font-bold text-neutral-100 leading-snug">
-                  {recentGoalCompletionAlert.goalTitle}
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                    Goal Achieved Automatically
+                  </div>
+                  <div className="text-sm font-bold text-neutral-100 leading-snug">
+                    {recentGoalCompletionAlert.goalTitle}
+                  </div>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={dismissGoalCompletionAlert}
+                aria-label="Dismiss goal completion notification"
+                className="p-1 rounded-lg text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 transition-colors"
+              >
+                <CloseIcon className="w-4 h-4" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={dismissGoalCompletionAlert}
-              aria-label="Dismiss goal completion notification"
-              className="p-1 rounded-lg text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 transition-colors"
-            >
-              <CloseIcon className="w-4 h-4" />
-            </button>
-          </div>
 
-          <div className="flex items-center justify-between gap-3 text-xs pt-1 border-t border-neutral-800">
-            <span className="font-mono text-emerald-300 font-semibold">
-              {recentGoalCompletionAlert.currentValue} / {recentGoalCompletionAlert.targetValue}{' '}
-              {recentGoalCompletionAlert.unit} (100% Completed)
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setCurrentView('goals');
-                dismissGoalCompletionAlert();
-              }}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition-colors shrink-0"
-            >
-              <span>View Goal</span>
-              <ArrowRight className="w-3 h-3" />
-            </button>
+            <div className="flex items-center justify-between gap-3 text-xs pt-1 border-t border-neutral-800">
+              <span className="font-mono text-emerald-300 font-semibold">
+                {recentGoalCompletionAlert.currentValue} / {recentGoalCompletionAlert.targetValue}{' '}
+                {recentGoalCompletionAlert.unit} (100% Completed)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentView('goals');
+                  dismissGoalCompletionAlert();
+                }}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition-colors shrink-0"
+              >
+                <span>View Goal</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
+            </div>
           </div>
+        )}
+
+        {/* Desktop & Mobile Sidebar */}
+        <AppSidebar
+          currentView={currentView}
+          onSelectView={setCurrentView}
+          mobileOpen={mobileNavOpen}
+          onCloseMobile={() => setMobileNavOpen(false)}
+        />
+
+        {/* Main Content Area */}
+        <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden">
+          {/* Persistent App Header */}
+          <AppHeader onToggleMobileNav={() => setMobileNavOpen((o) => !o)} />
+
+          {/* Scrollable View Container */}
+          <main className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 max-w-7xl w-full mx-auto">
+            {currentView === 'dashboard' && <DashboardView onNavigate={setCurrentView} />}
+            {currentView === 'planner' && <DailyPlannerView />}
+            {currentView === 'tasks' && <TasksView />}
+            {currentView === 'habits' && <HabitsView />}
+            {currentView === 'timer' && <TimeTrackerView />}
+            {currentView === 'goals' && <GoalsView />}
+            {currentView === 'calendar' && <CalendarView onNavigate={setCurrentView} />}
+            {currentView === 'analytics' && <AnalyticsView />}
+            {currentView === 'history' && <HistoryView />}
+            {currentView === 'settings' && <DataSettingsView />}
+            {currentView === 'assistant' && <WoliAIView onNavigate={setCurrentView} />}
+          </main>
         </div>
-      )}
 
-      {/* Desktop & Mobile Sidebar */}
-      <AppSidebar
-        currentView={currentView}
-        onSelectView={setCurrentView}
-        mobileOpen={mobileNavOpen}
-        onCloseMobile={() => setMobileNavOpen(false)}
-      />
+        {/* Gemini-in-Sheets style Docked Right-Side WOLI AI Agent Panel */}
+        <FloatingAIAssistant onOpenFullView={() => setCurrentView('assistant')} />
 
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden">
-        {/* Persistent App Header */}
-        <AppHeader onToggleMobileNav={() => setMobileNavOpen((o) => !o)} />
+        {/* Universal Quick Add Modal */}
+        <QuickAddModal />
 
-        {/* Scrollable View Container */}
-        <main className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 max-w-7xl w-full mx-auto">
-          {currentView === 'dashboard' && <DashboardView onNavigate={setCurrentView} />}
-          {currentView === 'planner' && <DailyPlannerView />}
-          {currentView === 'tasks' && <TasksView />}
-          {currentView === 'habits' && <HabitsView />}
-          {currentView === 'timer' && <TimeTrackerView />}
-          {currentView === 'goals' && <GoalsView />}
-          {currentView === 'calendar' && <CalendarView onNavigate={setCurrentView} />}
-          {currentView === 'analytics' && <AnalyticsView />}
-          {currentView === 'history' && <HistoryView />}
-          {currentView === 'settings' && <DataSettingsView />}
-          {currentView === 'assistant' && <WoliAIView onNavigate={setCurrentView} />}
-        </main>
+        {/* Offline Status & IndexedDB Notification */}
+        <OfflineIndicator />
       </div>
-
-      {/* Floating AI Assistant Button & Quick Voice Panel */}
-      <FloatingAIAssistant onOpenFullView={() => setCurrentView('assistant')} />
-
-      {/* Universal Quick Add Modal */}
-      <QuickAddModal />
-
-      {/* Offline Status & IndexedDB Notification */}
-      <OfflineIndicator />
-    </div>
+    </WoliAIProvider>
   );
 }
 

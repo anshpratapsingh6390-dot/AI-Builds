@@ -74,7 +74,15 @@ export function useSpeechRecognition(onFinalTranscript?: (text: string) => void)
   }, []);
 
   const stopListening = useCallback(() => {
-    setStatus('processing_speech');
+    const isRecordingMedia = Boolean(
+      mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording'
+    );
+    if (isRecordingMedia) {
+      setStatus('processing_speech');
+    } else {
+      setStatus('idle');
+      setInterimTranscript('');
+    }
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();

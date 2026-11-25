@@ -17,7 +17,7 @@ import {
   Edit2,
   Trash2,
 } from 'lucide-react';
-import { useLifeOS } from '../context/LifeOSContext';
+import { useLifeOS, useTimerElapsed } from '../context/LifeOSContext';
 import { TimeSession } from '../types';
 import { formatDuration, getTodayDateString, parseDate } from '../utils/dateUtils';
 import { StatCard } from '../components/StatCard';
@@ -32,7 +32,6 @@ export const TimeTrackerView: React.FC = () => {
     categories,
     selectedDate,
     activeTimer,
-    timerElapsedSeconds,
     startTimer,
     pauseTimer,
     resumeTimer,
@@ -42,6 +41,7 @@ export const TimeTrackerView: React.FC = () => {
     updateTimeSession,
     deleteTimeSession,
   } = useLifeOS();
+  const timerElapsedSeconds = useTimerElapsed();
 
   // Active timer configuration state (when starting a new session)
   const [timerTitle, setTimerTitle] = useState('');

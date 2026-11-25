@@ -11,8 +11,10 @@ import {
   Menu,
   Sun,
   Moon,
+  Sparkles,
 } from 'lucide-react';
-import { useLifeOS } from '../context/LifeOSContext';
+import { useLifeOS, useTimerElapsed } from '../context/LifeOSContext';
+import { useWoliAI } from '../context/WoliAIContext';
 import { addDays, formatDateIso, parseDate } from '../utils/dateUtils';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -25,7 +27,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleMobileNav }) => {
     selectedDate,
     setSelectedDate,
     activeTimer,
-    timerElapsedSeconds,
     pauseTimer,
     resumeTimer,
     stopAndSaveTimer,
@@ -35,6 +36,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleMobileNav }) => {
     settings,
     toggleTheme,
   } = useLifeOS();
+  const timerElapsedSeconds = useTimerElapsed();
+  const { sidePanelOpen, toggleSidePanel, currentView } = useWoliAI();
 
   const handlePrevDay = () => {
     const prev = addDays(parseDate(selectedDate), -1);
@@ -202,11 +205,29 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleMobileNav }) => {
         {/* Universal Quick Add Button */}
         <button
           onClick={() => setQuickAddOpen(true)}
-          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs shadow-sm shadow-indigo-950 transition-all hover:scale-[1.02] active:scale-[0.98]"
+          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs shadow-sm shadow-indigo-950 transition-colors cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span className="hidden sm:inline">Quick Add</span>
         </button>
+
+        {/* Gemini-in-Sheets style top-right WOLI AI Side Panel Toggle */}
+        {currentView !== 'assistant' && (
+          <button
+            type="button"
+            onClick={toggleSidePanel}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+              sidePanelOpen
+                ? 'bg-indigo-600/20 text-indigo-300 border-indigo-500/50'
+                : 'bg-neutral-900 hover:bg-neutral-800 text-neutral-200 border-neutral-800 hover:border-indigo-500/40'
+            }`}
+            title="Toggle WOLI AI Agent Side Panel (Ctrl/⌘ + J)"
+            aria-label="Toggle WOLI AI Side Panel"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+            <span className="hidden md:inline">WOLI AI</span>
+          </button>
+        )}
       </div>
     </header>
   );
