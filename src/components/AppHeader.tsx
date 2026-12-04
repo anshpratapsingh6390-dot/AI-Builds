@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -12,17 +12,23 @@ import {
   Sun,
   Moon,
   Sparkles,
+  Target,
+  CheckSquare,
+  Repeat,
+  Clock,
 } from 'lucide-react';
 import { useLifeOS, useTimerElapsed } from '../context/LifeOSContext';
 import { useWoliAI } from '../context/WoliAIContext';
 import { addDays, formatDateIso, parseDate } from '../utils/dateUtils';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ViewType } from './AppSidebar';
 
 interface AppHeaderProps {
   onToggleMobileNav: () => void;
+  onNavigate?: (view: ViewType) => void;
 }
 
-export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleMobileNav }) => {
+export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleMobileNav, onNavigate }) => {
   const {
     selectedDate,
     setSelectedDate,
@@ -35,9 +41,115 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleMobileNav }) => {
     setSearchQuery,
     settings,
     toggleTheme,
+    tasks,
+    goals,
+    habits,
+    scheduleBlocks,
   } = useLifeOS();
   const timerElapsedSeconds = useTimerElapsed();
   const { sidePanelOpen, toggleSidePanel, currentView } = useWoliAI();
+
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target as Node)) {
+        setSearchFocused(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const results: Array<{
+      id: string;
+      type: 'goal' | 'task' | 'schedule' | 'habit';
+      title: string;
+      subtitle: string;
+      targetView: ViewType;
+      date?: string;
+    }> = [];
+
+    goals
+      .filter(
+        (g) =>
+          !g.isArchived &&
+          g.status !== 'archived' &&
+          (g.title.toLowerCase().includes(q) ||
+            g.category.toLowerCase().includes(q) ||
+            (g.matchingTaskNames || []).some((m) => m.toLowerCase().includes(q)))
+      )
+      .slice(0, 4)
+      .forEach((g) => {
+        results.push({
+          id: `goal-${g.id}`,
+          type: 'goal',
+          title: g.title,
+          subtitle: `Goal • ${g.category} • Due ${g.targetDate}`,
+          targetView: 'goals',
+        });
+      });
+
+    scheduleBlocks
+      .filter(
+        (b) =>
+          b.status !== 'cancelled' &&
+          (b.title.toLowerCase().includes(q) || b.category.toLowerCase().includes(q))
+      )
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 4)
+      .forEach((b) => {
+        results.push({
+          id: `sched-${b.id}`,
+          type: 'schedule',
+          title: b.title,
+          subtitle: `Planner • ${b.date} • ${b.startTime}-${b.endTime}`,
+          targetView: 'planner',
+          date: b.date,
+        });
+      });
+
+    tasks
+      .filter(
+        (t) =>
+          t.title.toLowerCase().includes(q) ||
+          t.category.toLowerCase().includes(q) ||
+          (t.tags || []).some((tag) => tag.toLowerCase().includes(q))
+      )
+      .slice(0, 4)
+      .forEach((t) => {
+        results.push({
+          id: `task-${t.id}`,
+          type: 'task',
+          title: t.title,
+          subtitle: `Task • ${t.category}${t.dueDate ? ` • Due ${t.dueDate}` : ''}`,
+          targetView: 'tasks',
+        });
+      });
+
+    habits
+      .filter(
+        (h) =>
+          !h.isArchived &&
+          (h.name.toLowerCase().includes(q) || h.category.toLowerCase().includes(q))
+      )
+      .slice(0, 4)
+      .forEach((h) => {
+        results.push({
+          id: `habit-${h.id}`,
+          type: 'habit',
+          title: h.name,
+          subtitle: `Habit • ${h.category} • ${h.frequency}`,
+          targetView: 'habits',
+        });
+      });
+
+    return results.slice(0, 10);
+  }, [searchQuery, goals, scheduleBlocks, tasks, habits]);
 
   const handlePrevDay = () => {
     const prev = addDays(parseDate(selectedDate), -1);
@@ -118,23 +230,83 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleMobileNav }) => {
         </div>
       </div>
 
-      {/* Center: Search */}
-      <div className="hidden md:flex items-center flex-1 max-w-xs relative">
-        <Search className="w-3.5 h-3.5 text-neutral-500 absolute left-3" />
+      {/* Center: Global Search with Live Results Dropdown */}
+      <div ref={searchContainerRef} className="hidden md:flex items-center flex-1 max-w-xs relative">
+        <Search className="w-3.5 h-3.5 text-neutral-500 absolute left-3 pointer-events-none" />
         <input
           type="text"
+          aria-label="Global search"
           placeholder="Search tasks, habits, goals..."
           value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full pl-9 pr-3 py-1.5 rounded-xl bg-neutral-950/70 border border-neutral-800 text-xs text-neutral-200 placeholder-neutral-500 focus:outline-none focus:border-indigo-500"
+          onFocus={() => setSearchFocused(true)}
+          onChange={(e) => {
+            setSearchQuery(e.target.value);
+            setSearchFocused(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setSearchFocused(false);
+              setSearchQuery('');
+            }
+          }}
+          className="w-full pl-9 pr-7 py-1.5 rounded-xl bg-neutral-950/70 border border-neutral-800 text-xs text-neutral-200 placeholder-neutral-500 focus:outline-none focus:border-indigo-500"
         />
         {searchQuery && (
           <button
-            onClick={() => setSearchQuery('')}
+            type="button"
+            aria-label="Clear search"
+            onClick={() => {
+              setSearchQuery('');
+              setSearchFocused(false);
+            }}
             className="absolute right-2.5 text-xs text-neutral-500 hover:text-neutral-300"
           >
             ×
           </button>
+        )}
+
+        {searchFocused && searchQuery.trim().length > 0 && (
+          <div
+            role="listbox"
+            className="absolute top-full left-0 right-0 mt-1.5 rounded-xl bg-neutral-900 border border-neutral-700 shadow-2xl overflow-hidden z-50"
+          >
+            {searchResults.length === 0 ? (
+              <div className="px-3.5 py-3 text-xs text-neutral-400 text-center">
+                No matching goals, tasks, habits, or schedule blocks.
+              </div>
+            ) : (
+              <div className="max-h-72 overflow-y-auto divide-y divide-neutral-800/80">
+                {searchResults.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      if (item.date) {
+                        setSelectedDate(item.date);
+                      }
+                      onNavigate?.(item.targetView);
+                      setSearchFocused(false);
+                      setSearchQuery('');
+                    }}
+                    className="w-full px-3.5 py-2.5 text-left hover:bg-neutral-800/80 transition-colors flex items-center gap-2.5"
+                  >
+                    {item.type === 'goal' && <Target className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                    {item.type === 'schedule' && <Clock className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                    {item.type === 'task' && <CheckSquare className="w-3.5 h-3.5 text-indigo-400 shrink-0" />}
+                    {item.type === 'habit' && <Repeat className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-semibold text-neutral-100 truncate">
+                        {item.title}
+                      </div>
+                      <div className="text-[10px] text-neutral-400 truncate">
+                        {item.subtitle}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </div>
 

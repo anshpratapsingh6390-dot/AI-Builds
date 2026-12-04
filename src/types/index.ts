@@ -301,6 +301,7 @@ export interface ActiveTimerState {
   linkedTaskId?: string;
   linkedHabitId?: string;
   linkedGoalId?: string;
+  linkedScheduleBlockId?: string;
 }
 
 export interface UserSettings {

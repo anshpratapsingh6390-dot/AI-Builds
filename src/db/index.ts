@@ -121,6 +121,7 @@ export async function initializeDatabase(): Promise<void> {
     const d = String(today.getDate()).padStart(2, '0');
     const todayStr = `${y}-${m}-${d}`;
 
+    const lastDayOfMonth = String(new Date(y, today.getMonth() + 1, 0).getDate()).padStart(2, '0');
     const starterGoalId = 'goal-seed-dsa';
     const starterHabitId = 'habit-seed-coding';
 
@@ -132,7 +133,7 @@ export async function initializeDatabase(): Promise<void> {
       category: 'Study',
       horizon: 'monthly',
       startDate: `${y}-${m}-01`,
-      targetDate: `${y}-${m}-30`,
+      targetDate: `${y}-${m}-${lastDayOfMonth}`,
       priority: 'high',
       goalType: 'duration',
       targetValue: 60,

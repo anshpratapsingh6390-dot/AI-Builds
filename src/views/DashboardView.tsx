@@ -10,6 +10,7 @@ import {
   Check,
   Calendar,
   AlertCircle,
+  AlertTriangle,
   Plus,
   Flame,
   Zap,
@@ -28,6 +29,7 @@ import {
   calculateScheduleAdherence,
   calculateTaskCompletionRate,
   calculateCreditedWorkingTime,
+  doesBlockMatchGoalByName,
   generateDeterministicInsights,
   isHabitScheduledOnDate,
 } from '../utils/rules';
@@ -382,7 +384,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
                         onClick={() =>
                           updateScheduleBlock(block.id, {
                             status: isCompleted ? 'scheduled' : 'completed',
-                            actualDuration: isCompleted ? 0 : block.plannedDuration,
+                            actualDuration: isCompleted
+                              ? 0
+                              : block.actualDuration > 0
+                              ? block.actualDuration
+                              : block.plannedDuration,
                           })
                         }
                         className={`w-5 h-5 rounded-md flex items-center justify-center mt-0.5 border transition-colors ${
@@ -407,6 +413,44 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
                           <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-neutral-800 text-neutral-400">
                             {block.category}
                           </span>
+                          {(() => {
+                            const connected = goals.filter((g) => {
+                              if (g.isArchived || g.status === 'archived') return false;
+                              if (block.linkedGoalId === g.id || g.linkedScheduleBlockIds?.includes(block.id)) return true;
+                              if (g.startDate && block.date && block.date < g.startDate) return false;
+                              if (g.targetDate && block.date && block.date > g.targetDate) return false;
+                              return doesBlockMatchGoalByName(block.title, g);
+                            });
+                            if (connected.length === 0) return null;
+                            if (block.includeInWorkingTime === false) {
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    updateScheduleBlock(block.id, { includeInWorkingTime: true });
+                                  }}
+                                  className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/40 hover:bg-amber-500/25 transition-colors cursor-pointer"
+                                  title="Working time is disabled so this block won't add hours to your goal. Click to enable working time sync."
+                                >
+                                  <AlertTriangle className="w-2.5 h-2.5" />
+                                  <span>{connected[0].title} (Enable Sync)</span>
+                                </button>
+                              );
+                            }
+                            return (
+                              <span
+                                className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                                title={`Syncs with Goal: ${connected.map((g) => g.title).join(', ')}`}
+                              >
+                                <Target className="w-2.5 h-2.5" />
+                                <span>
+                                  {connected[0].title}
+                                  {connected.length > 1 ? ` +${connected.length - 1}` : ''}
+                                </span>
+                              </span>
+                            );
+                          })()}
                           <button
                             type="button"
                             onClick={(e) => {
@@ -483,6 +527,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
                               linkedTaskId: block.linkedTaskId,
                               linkedHabitId: block.linkedHabitId,
                               linkedGoalId: block.linkedGoalId,
+                              linkedScheduleBlockId: block.id,
                             })
                           }
                           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-750 text-neutral-200 text-xs font-medium border border-neutral-700 transition-colors"

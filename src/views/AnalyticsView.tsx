@@ -120,9 +120,9 @@ export const AnalyticsView: React.FC = () => {
 
   // Period Metrics Calculations
   const taskMetrics = calculateTaskCompletionRate(periodTasks);
-  const schedMetrics = calculateScheduleAdherence(periodBlocks);
+  const schedMetrics = calculateScheduleAdherence(periodBlocks, periodSessions);
 
-  // Scheduled habits across the period
+  // Scheduled habits across the period (capped at today for long-range horizons)
   let totalScheduledHabitSlots = 0;
   let totalCompletedHabitSlots = 0;
   if (daysInPeriod.length > 0) {
@@ -132,9 +132,19 @@ export const AnalyticsView: React.FC = () => {
       totalCompletedHabitSlots += res.completedCount;
     });
   } else {
-    // For 6-month or yearly, scan occurrences directly
-    totalCompletedHabitSlots = periodOccurrences.filter((o) => o.status === 'completed').length;
-    totalScheduledHabitSlots = Math.max(totalCompletedHabitSlots, 1);
+    const todayIso = getTodayDateString();
+    const effectiveEndStr = endDateStr < todayIso ? endDateStr : todayIso;
+    if (startDateStr <= effectiveEndStr) {
+      let cursor = parseDate(startDateStr);
+      const endObj = parseDate(effectiveEndStr);
+      while (cursor <= endObj) {
+        const dStr = formatDateIso(cursor);
+        const res = calculateHabitCompletionRate(habits, occurrences, dStr);
+        totalScheduledHabitSlots += res.scheduledCount;
+        totalCompletedHabitSlots += res.completedCount;
+        cursor = addDays(cursor, 1);
+      }
+    }
   }
 
   const periodHabitRate =

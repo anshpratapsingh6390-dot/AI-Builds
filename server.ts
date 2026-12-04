@@ -14,6 +14,11 @@ import {
   getGeminiClient,
 } from './server/woliAgent.ts';
 
+import {
+  getViteMiddlewareServerOptions,
+  parseServerPort,
+} from './server/serverConfig.ts';
+
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
@@ -21,9 +26,14 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const httpServer = http.createServer(app);
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = parseServerPort();
 
 app.use(express.json({ limit: '12mb' }));
+
+// Lightweight health check endpoint for container readiness probes
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, mode: process.env.NODE_ENV || 'development' });
+});
 
 // Health & Gemini availability check (never exposes secrets)
 app.get('/api/woli-ai/status', (_req, res) => {
@@ -210,26 +220,38 @@ async function startServer() {
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        ws: {
-          server: httpServer,
-        },
-      },
+      server: getViteMiddlewareServerOptions(httpServer, process.env),
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.resolve(distPath, 'index.html'));
     });
   }
+
+  httpServer.on('error', (err) => {
+    console.error('[WOLI OS Server] HTTP listen error:', err);
+    process.exit(1);
+  });
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`WOLI OS server running at http://0.0.0.0:${PORT}`);
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('[WOLI OS Server] Fatal startup error:', err);
+  process.exit(1);
+});

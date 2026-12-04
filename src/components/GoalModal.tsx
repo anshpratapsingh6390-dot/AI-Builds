@@ -36,7 +36,9 @@ import {
   buildUnifiedActivityItems,
   calculateGoalProgress,
   doesBlockMatchGoalByName,
+  getDefaultProductiveCategory,
   getGoalMatchingTaskNames,
+  getOutOfWindowLinkedBlocksForGoal,
   normalizeActivityName,
   reconcileGoalActivityLinks,
 } from '../utils/rules';
@@ -87,7 +89,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
   // Form State
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [category, setCategory] = useState(categories[0]?.name || 'Work');
+  const [category, setCategory] = useState(() => getDefaultProductiveCategory(categories));
   const [horizon, setHorizon] = useState<GoalHorizon>('weekly');
   const [startDate, setStartDate] = useState(getTodayDateString());
   const [targetDate, setTargetDate] = useState(getTodayDateString());
@@ -120,7 +122,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
   // Inline Creation State
   const [inlineCreateType, setInlineCreateType] = useState<'task' | 'planner' | null>(null);
   const [newActivityTitle, setNewActivityTitle] = useState('');
-  const [newActivityCategory, setNewActivityCategory] = useState(categories[0]?.name || 'Work');
+  const [newActivityCategory, setNewActivityCategory] = useState(() => getDefaultProductiveCategory(categories));
   const [newActivityPriority, setNewActivityPriority] = useState<Priority>('high');
   const [newActivityDuration, setNewActivityDuration] = useState(60);
   const [newActivityDate, setNewActivityDate] = useState(getTodayDateString());
@@ -233,6 +235,18 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
 
         if (isManualClick) {
           await syncGoalsWithActivities();
+          const [syncedBlocks, syncedTasks, syncedSessions, syncedOccs, syncedMiles] = await Promise.all([
+            db.scheduleBlocks.toArray(),
+            db.tasks.toArray(),
+            db.timeSessions.toArray(),
+            db.habitOccurrences.toArray(),
+            db.goalMilestones.toArray(),
+          ]);
+          setLiveBlocks(syncedBlocks);
+          setLiveTasks(syncedTasks);
+          setLiveSessions(syncedSessions);
+          setLiveOccurrences(syncedOccs);
+          setLiveMilestones(syncedMiles);
           setSyncMessage('Synchronization completed successfully.');
         }
       } catch (err: any) {
@@ -300,12 +314,11 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
     } else {
       setTitle('');
       setDescription('');
-      setCategory(categories[0]?.name || 'Work');
+      setCategory(getDefaultProductiveCategory(categories));
       setHorizon('weekly');
-      setStartDate(getTodayDateString());
-      const d = new Date();
-      d.setDate(d.getDate() + 7);
-      setTargetDate(d.toISOString().slice(0, 10));
+      const todayStr = getTodayDateString();
+      setStartDate(todayStr);
+      setTargetDate(formatDateIso(addDays(parseDate(todayStr), 7)));
       setTargetValue(10);
       setUnit('hours');
       setGoalType('duration');
@@ -671,6 +684,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
     liveProgressDisplay,
     previewProgress,
     previewGoalObject,
+    outOfWindowLinkedBlocks,
   } = useMemo(() => {
     const numTargetVal = Number(targetValue) || 1;
     const previewGoal: Goal = {
@@ -698,6 +712,8 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
       updatedAt: goalToEdit?.updatedAt || '',
     };
 
+    const outOfWindow = getOutOfWindowLinkedBlocksForGoal(previewGoal, liveBlocks);
+
     const hasAnyExplicitSelection =
       linkedScheduleBlockIds.length > 0 ||
       linkedTaskIds.length > 0 ||
@@ -719,8 +735,28 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
           matchedScheduleBlockIds: [] as string[],
         },
         previewGoalObject: previewGoal,
+        outOfWindowLinkedBlocks: outOfWindow,
       };
     }
+
+    // Saving a duration goal automatically enables includeInWorkingTime on linked and name-matched blocks;
+    // mirror that in the live preview so users immediately see accurate credited hours.
+    const linkedBlockSet = new Set(linkedScheduleBlockIds);
+    const effectivePreviewBlocks =
+      progressMethod === 'automatic_time'
+        ? liveBlocks.map((b) => {
+            if (b.includeInWorkingTime !== false) return b;
+            const inWindow =
+              (!startDate || !b.date || b.date >= startDate) &&
+              (!targetDate || !b.date || b.date <= targetDate);
+            const isLinked = linkedBlockSet.has(b.id) || (goalToEdit && b.linkedGoalId === goalToEdit.id);
+            const isNameMatched =
+              inWindow &&
+              syncMethod === 'daily_planner_name' &&
+              doesBlockMatchGoalByName(b.title, previewGoal);
+            return isLinked || isNameMatched ? { ...b, includeInWorkingTime: true } : b;
+          })
+        : liveBlocks;
 
     const prog = calculateGoalProgress(
       previewGoal,
@@ -728,7 +764,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
       liveTasks,
       liveOccurrences,
       liveMilestones,
-      liveBlocks,
+      effectivePreviewBlocks,
       getTodayDateString()
     );
 
@@ -742,6 +778,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
       liveProgressDisplay: display,
       previewProgress: prog,
       previewGoalObject: previewGoal,
+      outOfWindowLinkedBlocks: outOfWindow,
     };
   }, [
     goalToEdit,
@@ -1361,6 +1398,52 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
               </div>
             )}
 
+            {/* Guardrails when progressMethod or date window would prevent linked Daily Planner hours from counting */}
+            {progressMethod !== 'automatic_time' &&
+              (linkedScheduleBlockIds.length > 0 ||
+                (syncMethod === 'daily_planner_name' && configuredMatchingNames.length > 0)) && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-300">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span>
+                      Progress Method is set to <strong>{progressMethod}</strong>, so completed Daily Planner hours will not update this goal&apos;s hours meter.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleProgressMethodChange('automatic_time')}
+                    className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-semibold text-[11px] shrink-0 cursor-pointer"
+                  >
+                    Switch to Automatic Hours
+                  </button>
+                </div>
+              )}
+
+            {outOfWindowLinkedBlocks.length > 0 && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-300">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    {outOfWindowLinkedBlocks.length} linked Daily Planner{' '}
+                    {outOfWindowLinkedBlocks.length === 1 ? 'block falls' : 'blocks fall'} outside this goal&apos;s date range ({startDate} to {targetDate}) and won&apos;t credit hours until the dates include them.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const dates = outOfWindowLinkedBlocks.map((b) => b.date).filter(Boolean);
+                    const minDate = dates.reduce((acc, d) => (d < acc ? d : acc), startDate || dates[0]);
+                    const maxDate = dates.reduce((acc, d) => (d > acc ? d : acc), targetDate || dates[0]);
+                    if (minDate && (!startDate || minDate < startDate)) setStartDate(minDate);
+                    if (maxDate && (!targetDate || maxDate > targetDate)) setTargetDate(maxDate);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-semibold text-[11px] shrink-0 cursor-pointer"
+                >
+                  Expand Goal Dates
+                </button>
+              </div>
+            )}
+
             {/* Real-time Summary Status Bar */}
             <div className="p-3.5 rounded-2xl bg-neutral-950/90 border border-neutral-800/80 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div className="flex items-center gap-2.5">
@@ -1610,22 +1693,41 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                           </span>
                         )}
 
-                        {/* Working Time Badge */}
+                        {/* Working Time & Date Window Badges */}
                         {isPlanner && (
-                          <span
-                            className={`text-[9px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${
-                              item.includeInWorkingTime
-                                ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                                : 'bg-neutral-800 text-neutral-500 border border-neutral-700'
-                            }`}
-                            title={
-                              item.includeInWorkingTime
-                                ? 'Counts toward Working Time (fuels goal)'
-                                : 'Excluded from Working Time (does NOT count towards duration goals)'
-                            }
-                          >
-                            {item.includeInWorkingTime ? '☑ Work Time' : '☐ Excluded'}
-                          </span>
+                          <>
+                            <span
+                              className={`text-[9px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${
+                                item.includeInWorkingTime
+                                  ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                                  : isChecked && progressMethod === 'automatic_time'
+                                  ? 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
+                                  : 'bg-neutral-800 text-neutral-500 border border-neutral-700'
+                              }`}
+                              title={
+                                item.includeInWorkingTime
+                                  ? 'Counts toward Working Time (fuels goal)'
+                                  : isChecked && progressMethod === 'automatic_time'
+                                  ? 'Will automatically enable Working Time when you save this goal'
+                                  : 'Currently excluded from Working Time (checking this block will enable Working Time on save)'
+                              }
+                            >
+                              {item.includeInWorkingTime
+                                ? '☑ Work Time'
+                                : isChecked && progressMethod === 'automatic_time'
+                                ? '☑ Enables Work Time'
+                                : '☐ Excluded'}
+                            </span>
+                            {item.date &&
+                              ((startDate && item.date < startDate) || (targetDate && item.date > targetDate)) && (
+                                <span
+                                  className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold shrink-0"
+                                  title={`Block date (${item.date}) is outside this goal's window (${startDate} to ${targetDate})`}
+                                >
+                                  Outside Dates
+                                </span>
+                              )}
+                          </>
                         )}
                       </div>
 

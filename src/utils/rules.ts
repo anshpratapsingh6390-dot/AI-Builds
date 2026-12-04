@@ -4,6 +4,7 @@ import {
   GoalCompletionEvent,
   GoalCompletionType,
   GoalMilestone,
+  GoalProgressMethod,
   GoalStatus,
   Habit,
   HabitOccurrence,
@@ -856,6 +857,70 @@ export interface GoalProgressResult {
 }
 
 /**
+ * Returns true when a category represents productive work by default
+ * (used as initial default for "Count toward Working Time" on new Daily Planner blocks).
+ */
+export function isProductiveCategoryDefault(category?: string): boolean {
+  const norm = (category || '').trim().toLowerCase();
+  if (!norm) return true;
+  return !['break', 'personal', 'sleep', 'rest', 'meal', 'leisure', 'relaxation'].includes(norm);
+}
+
+/**
+ * Picks a sensible productive default category (e.g. Work or Study) instead of alphabetically-first "Break".
+ */
+export function getDefaultProductiveCategory(categories: { name: string }[] = []): string {
+  const preferred = ['work', 'study', 'coding'];
+  for (const target of preferred) {
+    const found = categories.find((c) => c.name.trim().toLowerCase() === target);
+    if (found) return found.name;
+  }
+  const firstProductive = categories.find((c) => isProductiveCategoryDefault(c.name));
+  return firstProductive?.name || categories[0]?.name || 'Work';
+}
+
+/**
+ * Resolves the effective GoalProgressMethod for a goal, matching calculateGoalProgress.
+ */
+export function getGoalEffectiveProgressMethod(goal: Goal): GoalProgressMethod {
+  return (
+    goal.progressMethod ||
+    (goal.goalType === 'duration' || (goal.unit && goal.unit.toLowerCase().includes('hour'))
+      ? 'automatic_time'
+      : 'manual')
+  );
+}
+
+/**
+ * Returns non-cancelled schedule blocks explicitly linked to a goal (via linkedGoalId or linkedScheduleBlockIds)
+ * whose date falls outside [goal.startDate, goal.targetDate].
+ */
+export function getOutOfWindowLinkedBlocksForGoal(
+  goal: Pick<Goal, 'id' | 'startDate' | 'targetDate' | 'linkedScheduleBlockIds'>,
+  scheduleBlocks: ScheduleBlock[] = []
+): ScheduleBlock[] {
+  const explicitBlockIds = new Set<string>(goal.linkedScheduleBlockIds || []);
+  const outOfWindow: ScheduleBlock[] = [];
+  const seen = new Set<string>();
+
+  for (const b of scheduleBlocks) {
+    if (b.status === 'cancelled') continue;
+    if (seen.has(b.id)) continue;
+    const isDirect = b.linkedGoalId === goal.id || explicitBlockIds.has(b.id);
+    if (!isDirect || !b.date) continue;
+
+    const beforeStart = Boolean(goal.startDate && b.date < goal.startDate);
+    const afterEnd = Boolean(goal.targetDate && b.date > goal.targetDate);
+    if (beforeStart || afterEnd) {
+      seen.add(b.id);
+      outOfWindow.push(b);
+    }
+  }
+
+  return outOfWindow;
+}
+
+/**
  * Derives goal progress from linked records and configured Daily Planner task-name rules
  * without duplicate counting, while supporting intentional multi-goal matches.
  */
@@ -873,11 +938,7 @@ export function calculateGoalProgress(
   const matchedScheduleBlockIds: string[] = [];
   let completedMatchedRecordsCount = 0;
 
-  const method =
-    goal.progressMethod ||
-    (goal.goalType === 'duration' || (goal.unit && goal.unit.toLowerCase().includes('hour'))
-      ? 'automatic_time'
-      : 'manual');
+  const method = getGoalEffectiveProgressMethod(goal);
 
   switch (method) {
     case 'automatic_time': {
@@ -1215,7 +1276,12 @@ export function calculateGoalProgress(
       } else {
         paceStatus = 'behind';
       }
+    } else {
+      const actualProgress = currentValue / target;
+      paceStatus = actualProgress >= 0.1 ? 'ahead' : 'on_track';
     }
+  } else {
+    paceStatus = 'on_track';
   }
 
   let daysOverdue: number | undefined;

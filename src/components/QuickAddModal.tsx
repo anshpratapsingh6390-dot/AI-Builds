@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   CheckSquare,
@@ -28,6 +28,11 @@ import {
   parseDate,
   timeToMinutes,
 } from '../utils/dateUtils';
+import {
+  doesBlockMatchGoalByName,
+  getDefaultProductiveCategory,
+  isProductiveCategoryDefault,
+} from '../utils/rules';
 
 export const QuickAddModal: React.FC = () => {
   const {
@@ -35,6 +40,7 @@ export const QuickAddModal: React.FC = () => {
     setQuickAddOpen,
     quickAddType,
     setQuickAddType,
+    selectedDate,
     categories,
     habits,
     goals,
@@ -74,12 +80,13 @@ export const QuickAddModal: React.FC = () => {
   const [schedDate, setSchedDate] = useState(getTodayDateString());
   const [schedStart, setSchedStart] = useState('09:00');
   const [schedEnd, setSchedEnd] = useState('10:00');
-  const [schedCategory, setSchedCategory] = useState(categories[0]?.name || 'Work');
+  const [schedCategory, setSchedCategory] = useState(() => getDefaultProductiveCategory(categories));
   const [schedPriority, setSchedPriority] = useState<Priority>('medium');
   const [schedLinkedTask, setSchedLinkedTask] = useState('');
   const [schedLinkedHabit, setSchedLinkedHabit] = useState('');
   const [schedLinkedGoal, setSchedLinkedGoal] = useState('');
-  const [schedIncludeInWorkingTime, setSchedIncludeInWorkingTime] = useState(false);
+  const [schedIncludeInWorkingTime, setSchedIncludeInWorkingTime] = useState(true);
+  const [schedWorkTouched, setSchedWorkTouched] = useState(false);
   const [schedEndsNextDay, setSchedEndsNextDay] = useState(false);
   const [overlapWarning, setOverlapWarning] = useState<string | null>(null);
 
@@ -89,7 +96,9 @@ export const QuickAddModal: React.FC = () => {
   const [goalCategory, setGoalCategory] = useState(categories[0]?.name || 'Study');
   const [goalHorizon, setGoalHorizon] = useState<GoalHorizon>('monthly');
   const [goalStartDate, setGoalStartDate] = useState(getTodayDateString());
-  const [goalTargetDate, setGoalTargetDate] = useState(getTodayDateString());
+  const [goalTargetDate, setGoalTargetDate] = useState(() =>
+    formatDateIso(addDays(parseDate(getTodayDateString()), 7))
+  );
   const [goalPriority, setGoalPriority] = useState<Priority>('high');
   const [goalType, setGoalType] = useState<GoalType>('duration');
   const [goalTargetValue, setGoalTargetValue] = useState(60);
@@ -108,6 +117,21 @@ export const QuickAddModal: React.FC = () => {
   const [timeLinkedTask, setTimeLinkedTask] = useState('');
   const [timeLinkedHabit, setTimeLinkedHabit] = useState('');
   const [timeLinkedGoal, setTimeLinkedGoal] = useState('');
+
+  // Keep form default dates synced with active selectedDate whenever modal opens
+  useEffect(() => {
+    if (!quickAddOpen) return;
+    const baseDate = selectedDate || getTodayDateString();
+    setTaskDueDate(baseDate);
+    setSchedDate(baseDate);
+    setTimeDate(baseDate);
+    setGoalStartDate(baseDate);
+    setGoalTargetDate(formatDateIso(addDays(parseDate(baseDate), 7)));
+    const defaultProdCat = getDefaultProductiveCategory(categories);
+    setSchedCategory(defaultProdCat);
+    setSchedIncludeInWorkingTime(isProductiveCategoryDefault(defaultProdCat));
+    setSchedWorkTouched(false);
+  }, [quickAddOpen, selectedDate, categories]);
 
   // Handle schedule time change with overlap check
   const handleScheduleTimeChange = (start: string, end: string, date: string, nextDayOverride?: boolean) => {
@@ -174,6 +198,12 @@ export const QuickAddModal: React.FC = () => {
   const handleSubmitHabit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!habitName.trim()) return;
+    const derivedWeekdays =
+      habitFrequency === 'weekdays'
+        ? [1, 2, 3, 4, 5]
+        : habitFrequency === 'weekends'
+        ? [0, 6]
+        : [0, 1, 2, 3, 4, 5, 6];
     await addHabit({
       name: habitName.trim(),
       description: habitDesc.trim(),
@@ -182,7 +212,7 @@ export const QuickAddModal: React.FC = () => {
       color: '#6366f1',
       startDate: getTodayDateString(),
       frequency: habitFrequency,
-      selectedWeekdays: [0, 1, 2, 3, 4, 5, 6],
+      selectedWeekdays: derivedWeekdays,
       targetType: habitTargetType,
       targetQuantity: Number(habitTargetQty) || 1,
       unitOfMeasurement: habitUnit,
@@ -220,7 +250,8 @@ export const QuickAddModal: React.FC = () => {
     setSchedTitle('');
     setSchedLinkedTask('');
     setSchedLinkedGoal('');
-    setSchedIncludeInWorkingTime(false);
+    setSchedIncludeInWorkingTime(isProductiveCategoryDefault(schedCategory));
+    setSchedWorkTouched(false);
     setSchedEndsNextDay(false);
     handleClose();
   };
@@ -626,7 +657,21 @@ export const QuickAddModal: React.FC = () => {
                   required
                   placeholder="e.g. Deep Work: System Design"
                   value={schedTitle}
-                  onChange={(e) => setSchedTitle(e.target.value)}
+                  onChange={(e) => {
+                    const nextTitle = e.target.value;
+                    setSchedTitle(nextTitle);
+                    if (
+                      !schedWorkTouched &&
+                      goals.some(
+                        (g) =>
+                          !g.isArchived &&
+                          g.status !== 'archived' &&
+                          doesBlockMatchGoalByName(nextTitle, g)
+                      )
+                    ) {
+                      setSchedIncludeInWorkingTime(true);
+                    }
+                  }}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-sm"
                 />
               </div>
@@ -676,7 +721,13 @@ export const QuickAddModal: React.FC = () => {
                   <label className="block text-xs font-semibold text-neutral-300 mb-1">Category</label>
                   <select
                     value={schedCategory}
-                    onChange={(e) => setSchedCategory(e.target.value)}
+                    onChange={(e) => {
+                      const nextCat = e.target.value;
+                      setSchedCategory(nextCat);
+                      if (!schedWorkTouched && !schedLinkedGoal && !schedLinkedTask) {
+                        setSchedIncludeInWorkingTime(isProductiveCategoryDefault(nextCat));
+                      }
+                    }}
                     className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
                   >
                     {categories.map((c) => (
@@ -708,7 +759,10 @@ export const QuickAddModal: React.FC = () => {
                   <input
                     type="checkbox"
                     checked={schedIncludeInWorkingTime}
-                    onChange={(e) => setSchedIncludeInWorkingTime(e.target.checked)}
+                    onChange={(e) => {
+                      setSchedIncludeInWorkingTime(e.target.checked);
+                      setSchedWorkTouched(true);
+                    }}
                     className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-neutral-700 bg-neutral-900 cursor-pointer"
                   />
                   <div className="text-xs">
@@ -758,6 +812,7 @@ export const QuickAddModal: React.FC = () => {
                       if (t) {
                         if (!schedTitle) setSchedTitle(t.title);
                         setSchedCategory(t.category);
+                        setSchedIncludeInWorkingTime(true);
                         if (t.linkedGoalId && !schedLinkedGoal) {
                           setSchedLinkedGoal(t.linkedGoalId);
                         }
@@ -778,7 +833,13 @@ export const QuickAddModal: React.FC = () => {
                   <label className="block text-xs font-semibold text-indigo-400">Link to Goal (Optional)</label>
                   <select
                     value={schedLinkedGoal}
-                    onChange={(e) => setSchedLinkedGoal(e.target.value)}
+                    onChange={(e) => {
+                      const nextGoalId = e.target.value;
+                      setSchedLinkedGoal(nextGoalId);
+                      if (nextGoalId) {
+                        setSchedIncludeInWorkingTime(true);
+                      }
+                    }}
                     className="w-full px-3 py-2 rounded-lg bg-neutral-900 border border-neutral-800 text-neutral-200 text-xs"
                   >
                     <option value="">None (Stand-alone Activity)</option>

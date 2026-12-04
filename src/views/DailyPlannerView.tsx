@@ -38,7 +38,13 @@ import {
   timeTo12hParts,
   timeToMinutes,
 } from '../utils/dateUtils';
-import { calculateCreditedWorkingTime, CreditedBlockTime, doesBlockMatchGoalByName } from '../utils/rules';
+import {
+  calculateCreditedWorkingTime,
+  CreditedBlockTime,
+  doesBlockMatchGoalByName,
+  getDefaultProductiveCategory,
+  isProductiveCategoryDefault,
+} from '../utils/rules';
 import { ConfirmModal } from '../components/ConfirmModal';
 
 export const DailyPlannerView: React.FC = () => {
@@ -57,10 +63,14 @@ export const DailyPlannerView: React.FC = () => {
     resetScheduleBlocksForDate,
     startTimer,
     settings,
+    updateSettings,
   } = useLifeOS();
 
   const [viewMode, setViewMode] = useState<'timeline' | 'agenda'>('timeline');
   const [is12h, setIs12h] = useState(settings.timeFormat === '12h');
+  useEffect(() => {
+    setIs12h(settings.timeFormat === '12h');
+  }, [settings.timeFormat]);
   const [isAddingBlock, setIsAddingBlock] = useState(false);
   const [editingBlock, setEditingBlock] = useState<ScheduleBlock | null>(null);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
@@ -71,9 +81,10 @@ export const DailyPlannerView: React.FC = () => {
   const [title, setTitle] = useState('');
   const [startTime, setStartTime] = useState('09:00');
   const [endTime, setEndTime] = useState('10:00');
-  const [category, setCategory] = useState(categories[0]?.name || 'Work');
+  const [category, setCategory] = useState(() => getDefaultProductiveCategory(categories));
   const [priority, setPriority] = useState<Priority>('medium');
-  const [includeInWorkingTime, setIncludeInWorkingTime] = useState(false);
+  const [includeInWorkingTime, setIncludeInWorkingTime] = useState(true);
+  const [includeInWorkingTimeTouched, setIncludeInWorkingTimeTouched] = useState(false);
   const [endsNextDay, setEndsNextDay] = useState(false);
   const [linkedTaskId, setLinkedTaskId] = useState('');
   const [linkedGoalId, setLinkedGoalId] = useState('');
@@ -116,8 +127,13 @@ export const DailyPlannerView: React.FC = () => {
 
   const scrollToHour = (h: number) => {
     const el = document.getElementById(`timeline-hour-${h}`);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (!el) return;
+    const scrollParent = el.closest('main');
+    if (scrollParent) {
+      const parentRect = scrollParent.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      const targetTop = scrollParent.scrollTop + (elRect.top - parentRect.top) - Math.max(0, (scrollParent.clientHeight - elRect.height) / 3);
+      scrollParent.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
     }
   };
 
@@ -150,6 +166,16 @@ export const DailyPlannerView: React.FC = () => {
     });
   };
 
+  const findMatchingGoalsForTitle = (candidateTitle: string, dateStr: string) => {
+    if (!candidateTitle.trim()) return [];
+    return goals.filter((g) => {
+      if (g.isArchived || g.status === 'archived') return false;
+      if (g.startDate && dateStr && dateStr < g.startDate) return false;
+      if (g.targetDate && dateStr && dateStr > g.targetDate) return false;
+      return doesBlockMatchGoalByName(candidateTitle, g);
+    });
+  };
+
   const handleOpenAdd = (defaultStart?: string) => {
     setEditingBlock(null);
     const start = defaultStart || '09:00';
@@ -158,9 +184,11 @@ export const DailyPlannerView: React.FC = () => {
     setTitle('');
     setStartTime(start);
     setEndTime(end);
-    setCategory(categories[0]?.name || 'Work');
+    const defaultCat = getDefaultProductiveCategory(categories);
+    setCategory(defaultCat);
     setPriority('medium');
-    setIncludeInWorkingTime(false); // Unchecked by default for newly created schedule blocks
+    setIncludeInWorkingTime(isProductiveCategoryDefault(defaultCat));
+    setIncludeInWorkingTimeTouched(false);
     setEndsNextDay(isAutoNext);
     setLinkedTaskId('');
     setLinkedGoalId('');
@@ -179,6 +207,7 @@ export const DailyPlannerView: React.FC = () => {
     setCategory(block.category);
     setPriority(block.priority);
     setIncludeInWorkingTime(block.includeInWorkingTime !== false); // Preserves legacy records as true
+    setIncludeInWorkingTimeTouched(false);
     const isOvernight = Boolean(block.endsNextDay || timeToMinutes(block.endTime) < timeToMinutes(block.startTime));
     setEndsNextDay(isOvernight);
     setLinkedTaskId(block.linkedTaskId || '');
@@ -320,7 +349,10 @@ export const DailyPlannerView: React.FC = () => {
           {/* 12h (AM/PM) vs 24h format toggle */}
           <div className="flex items-center bg-neutral-900 border border-neutral-800 rounded-xl p-1 text-xs" title="Toggle time format">
             <button
-              onClick={() => setIs12h(true)}
+              onClick={() => {
+                setIs12h(true);
+                updateSettings({ timeFormat: '12h' });
+              }}
               className={`px-2.5 py-1 rounded-lg font-medium transition-all ${
                 is12h
                   ? 'bg-indigo-600 text-white font-semibold'
@@ -330,7 +362,10 @@ export const DailyPlannerView: React.FC = () => {
               12h (AM/PM)
             </button>
             <button
-              onClick={() => setIs12h(false)}
+              onClick={() => {
+                setIs12h(false);
+                updateSettings({ timeFormat: '24h' });
+              }}
               className={`px-2.5 py-1 rounded-lg font-medium transition-all ${
                 !is12h
                   ? 'bg-indigo-600 text-white font-semibold'
@@ -433,7 +468,11 @@ export const DailyPlannerView: React.FC = () => {
                           onClick={() =>
                             updateScheduleBlock(block.id, {
                               status: isDone ? 'scheduled' : 'completed',
-                              actualDuration: isDone ? 0 : block.plannedDuration,
+                              actualDuration: isDone
+                                ? 0
+                                : block.actualDuration > 0
+                                ? block.actualDuration
+                                : block.plannedDuration,
                             })
                           }
                           className={`w-6 h-6 rounded-lg flex items-center justify-center mt-0.5 border transition-all ${
@@ -462,6 +501,25 @@ export const DailyPlannerView: React.FC = () => {
                             {(() => {
                               const connected = getConnectedGoalsForBlock(block);
                               if (connected.length === 0) return null;
+                              const isExcludedFromWork = block.includeInWorkingTime === false;
+                              if (isExcludedFromWork) {
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      updateScheduleBlock(block.id, { includeInWorkingTime: true });
+                                    }}
+                                    className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/40 hover:bg-amber-500/25 transition-colors cursor-pointer"
+                                    title="Working time is disabled on this block so it won't add hours to your goal. Click to enable working time sync."
+                                  >
+                                    <AlertTriangle className="w-3 h-3" />
+                                    <span>
+                                      Goal Paused: {connected[0].title} (Enable Sync)
+                                    </span>
+                                  </button>
+                                );
+                              }
                               return (
                                 <span
                                   className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
@@ -567,6 +625,7 @@ export const DailyPlannerView: React.FC = () => {
                                 linkedTaskId: block.linkedTaskId,
                                 linkedHabitId: block.linkedHabitId,
                                 linkedGoalId: block.linkedGoalId,
+                                linkedScheduleBlockId: block.id,
                               })
                             }
                             className="p-2 rounded-xl bg-neutral-800 hover:bg-neutral-750 text-indigo-400 border border-neutral-700"
@@ -710,7 +769,11 @@ export const DailyPlannerView: React.FC = () => {
                                         e.stopPropagation();
                                         updateScheduleBlock(block.id, {
                                           status: isDone ? 'scheduled' : 'completed',
-                                          actualDuration: isDone ? 0 : block.plannedDuration,
+                                          actualDuration: isDone
+                                            ? 0
+                                            : block.actualDuration > 0
+                                            ? block.actualDuration
+                                            : block.plannedDuration,
                                         });
                                       }}
                                       className={`w-5 h-5 rounded-md flex items-center justify-center border transition-all shrink-0 ${
@@ -739,6 +802,23 @@ export const DailyPlannerView: React.FC = () => {
                                       {(() => {
                                         const connected = getConnectedGoalsForBlock(block);
                                         if (connected.length === 0) return null;
+                                        const isExcludedFromWork = block.includeInWorkingTime === false;
+                                        if (isExcludedFromWork) {
+                                          return (
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                updateScheduleBlock(block.id, { includeInWorkingTime: true });
+                                              }}
+                                              className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/40 hover:bg-amber-500/25 transition-colors cursor-pointer"
+                                              title="Working time is disabled so this block won't add hours to your goal. Click to enable working time sync."
+                                            >
+                                              <AlertTriangle className="w-2.5 h-2.5" />
+                                              <span>{connected[0].title} (Enable Sync)</span>
+                                            </button>
+                                          );
+                                        }
                                         return (
                                           <span
                                             className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
@@ -884,8 +964,17 @@ export const DailyPlannerView: React.FC = () => {
                   <div
                     key={t.id}
                     onClick={() => {
-                      const start = '09:00';
                       const est = t.estimatedDuration || settings.defaultTaskDuration || 60;
+                      let start = '09:00';
+                      for (let h = 9; h <= 22; h++) {
+                        const candStart = `${String(h).padStart(2, '0')}:00`;
+                        const candEnd = minutesToTime((timeToMinutes(candStart) + est) % (24 * 60));
+                        const candOvernight = timeToMinutes(candEnd) < timeToMinutes(candStart);
+                        if (!checkOverlap(candStart, candEnd, candOvernight)) {
+                          start = candStart;
+                          break;
+                        }
+                      }
                       const end = minutesToTime((timeToMinutes(start) + est) % (24 * 60));
                       const isOvernight = timeToMinutes(end) < timeToMinutes(start);
                       setEditingBlock(null);
@@ -898,6 +987,7 @@ export const DailyPlannerView: React.FC = () => {
                       setLinkedTaskId(t.id);
                       setLinkedGoalId(t.linkedGoalId || '');
                       setIncludeInWorkingTime(true);
+                      setIncludeInWorkingTimeTouched(false);
                       setActualDurationManual(0);
                       setActualLinkedToPlanned(false);
                       setDelayReason('');
@@ -956,7 +1046,13 @@ export const DailyPlannerView: React.FC = () => {
                   type="text"
                   required
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  onChange={(e) => {
+                    const nextTitle = e.target.value;
+                    setTitle(nextTitle);
+                    if (!includeInWorkingTimeTouched && findMatchingGoalsForTitle(nextTitle, selectedDate).length > 0) {
+                      setIncludeInWorkingTime(true);
+                    }
+                  }}
                   placeholder="e.g. Deep Work: Graph Algorithms"
                   className="w-full px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500"
                 />
@@ -1129,7 +1225,19 @@ export const DailyPlannerView: React.FC = () => {
                   </label>
                   <select
                     value={category}
-                    onChange={(e) => setCategory(e.target.value)}
+                    onChange={(e) => {
+                      const nextCat = e.target.value;
+                      setCategory(nextCat);
+                      if (
+                        !editingBlock &&
+                        !includeInWorkingTimeTouched &&
+                        !linkedGoalId &&
+                        !linkedTaskId &&
+                        findMatchingGoalsForTitle(title, selectedDate).length === 0
+                      ) {
+                        setIncludeInWorkingTime(isProductiveCategoryDefault(nextCat));
+                      }
+                    }}
                     className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
                   >
                     {categories.map((c) => (
@@ -1164,7 +1272,13 @@ export const DailyPlannerView: React.FC = () => {
                 </label>
                 <select
                   value={linkedGoalId}
-                  onChange={(e) => setLinkedGoalId(e.target.value)}
+                  onChange={(e) => {
+                    const nextGoalId = e.target.value;
+                    setLinkedGoalId(nextGoalId);
+                    if (nextGoalId) {
+                      setIncludeInWorkingTime(true);
+                    }
+                  }}
                   className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500"
                 >
                   <option value="">None (Stand-alone Activity)</option>
@@ -1176,6 +1290,54 @@ export const DailyPlannerView: React.FC = () => {
                       </option>
                     ))}
                 </select>
+
+                {/* Live Goal Synchronization Status Hints */}
+                {(() => {
+                  const explicitGoal = linkedGoalId ? goals.find((g) => g.id === linkedGoalId) : undefined;
+                  const nameMatchedGoals = findMatchingGoalsForTitle(title, selectedDate).filter(
+                    (g) => g.id !== linkedGoalId
+                  );
+                  const allConnected = [
+                    ...(explicitGoal ? [explicitGoal] : []),
+                    ...nameMatchedGoals,
+                  ];
+                  if (allConnected.length === 0) return null;
+
+                  const outOfWindowGoal = explicitGoal && (
+                    (explicitGoal.startDate && selectedDate < explicitGoal.startDate) ||
+                    (explicitGoal.targetDate && selectedDate > explicitGoal.targetDate)
+                  )
+                    ? explicitGoal
+                    : null;
+
+                  return (
+                    <div className="mt-2 space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 rounded-lg px-2.5 py-1.5">
+                        <Target className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          Auto-syncs hours with:{' '}
+                          <strong>{allConnected.map((g) => g.title).join(', ')}</strong>
+                        </span>
+                      </div>
+                      {outOfWindowGoal && (
+                        <div className="flex items-center gap-1.5 text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            Date {selectedDate} is outside "{outOfWindowGoal.title}" window ({outOfWindowGoal.startDate} to {outOfWindowGoal.targetDate}) — hours outside the goal period won't credit.
+                          </span>
+                        </div>
+                      )}
+                      {!includeInWorkingTime && (
+                        <div className="flex items-center gap-1.5 text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            "Count toward Working Time" is unchecked — enable it below so completed hours sync to the Goal Progress Meter.
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Count toward Working Time Checkbox */}
@@ -1184,7 +1346,10 @@ export const DailyPlannerView: React.FC = () => {
                   <input
                     type="checkbox"
                     checked={includeInWorkingTime}
-                    onChange={(e) => setIncludeInWorkingTime(e.target.checked)}
+                    onChange={(e) => {
+                      setIncludeInWorkingTime(e.target.checked);
+                      setIncludeInWorkingTimeTouched(true);
+                    }}
                     className="w-4 h-4 mt-0.5 rounded text-indigo-600 focus:ring-indigo-500 border-neutral-700 bg-neutral-900 cursor-pointer"
                   />
                   <div className="flex flex-col">
@@ -1201,7 +1366,7 @@ export const DailyPlannerView: React.FC = () => {
                       </span>
                     </span>
                     <span className="text-[11px] text-neutral-400 mt-0.5">
-                      When enabled, this activity's duration contributes to Tracked Working Time on your Dashboard and productive analytics.
+                      When enabled, completed hours contribute to Tracked Working Time and synchronized Goal Progress Meters.
                     </span>
                   </div>
                 </label>

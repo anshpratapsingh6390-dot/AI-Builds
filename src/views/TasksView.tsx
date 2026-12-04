@@ -59,7 +59,7 @@ export const TasksView: React.FC = () => {
       const q = search.toLowerCase();
       const matchTitle = t.title.toLowerCase().includes(q);
       const matchDesc = t.description?.toLowerCase().includes(q);
-      const matchTags = t.tags.some((tag) => tag.toLowerCase().includes(q));
+      const matchTags = (t.tags || []).some((tag) => tag.toLowerCase().includes(q));
       if (!matchTitle && !matchDesc && !matchTags) return false;
     }
 
@@ -145,7 +145,7 @@ export const TasksView: React.FC = () => {
           {
             id: 'upcoming',
             label: 'Upcoming',
-            count: tasks.filter((t) => t.dueDate && t.dueDate > todayStr && t.status !== 'completed').length,
+            count: tasks.filter((t) => t.dueDate && t.dueDate > todayStr && t.status !== 'completed' && t.status !== 'cancelled').length,
           },
           {
             id: 'overdue',
@@ -335,7 +335,9 @@ export const TasksView: React.FC = () => {
                       {task.linkedGoalId && (
                         <div className="flex items-center gap-1 text-[11px] text-indigo-400 font-medium">
                           <Target className="w-3 h-3" />
-                          <span>Linked Goal</span>
+                          <span>
+                            {goals.find((g) => g.id === task.linkedGoalId)?.title || 'Linked Goal'}
+                          </span>
                         </div>
                       )}
 

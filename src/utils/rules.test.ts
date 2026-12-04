@@ -2070,3 +2070,97 @@ test('WOLI AI Engine: natural language and Hinglish parsing', () => {
   const queryParsed = parseLocalInstruction('How much productive time did I complete today?', dummyContext);
   assert.equal(queryParsed.intent, 'query_productivity');
 });
+
+test('Regression: Daily Planner schedule block linked to goal syncs hour progress meter, deduplicates timer sessions, and auto-completes/reverts', () => {
+  const goal: Goal = {
+    id: 'goal-sync-reg',
+    title: 'TypeScript Architecture',
+    category: 'Coding',
+    goalType: 'duration',
+    targetValue: 3,
+    currentValue: 0,
+    unit: 'hours',
+    progressMethod: 'automatic_time',
+    syncMethod: 'daily_planner_name',
+    enablePlannerNameSync: true,
+    matchingTaskNames: ['TypeScript Architecture'],
+    status: 'active',
+    horizon: 'weekly',
+    priority: 'high',
+    linkedTaskIds: [],
+    linkedCategories: [],
+    linkedHabitIds: [],
+    linkedScheduleBlockIds: ['blk-day1'],
+    startDate: '2026-11-10',
+    targetDate: '2026-11-20',
+    createdAt: '2026-11-10T08:00:00Z',
+    updatedAt: '2026-11-10T08:00:00Z',
+  };
+
+  // Day 1: 1.5h explicitly linked schedule block + timer session linked to that exact block (no double count!)
+  const blockDay1: ScheduleBlock = {
+    id: 'blk-day1',
+    title: 'TS Architecture Refactor',
+    date: '2026-11-12',
+    startTime: '09:00',
+    endTime: '10:30',
+    plannedDuration: 90,
+    actualDuration: 90,
+    status: 'completed',
+    includeInWorkingTime: true,
+    linkedGoalId: goal.id,
+    category: 'Coding',
+    priority: 'high',
+    createdAt: '',
+    updatedAt: '',
+  };
+
+  const timerSessionForBlock1: TimeSession = {
+    id: 'sess-blk-day1',
+    title: 'TS Architecture Refactor',
+    category: 'Coding',
+    startTime: '2026-11-12T09:00:00Z',
+    endTime: '2026-11-12T10:30:00Z',
+    durationMinutes: 90,
+    linkedGoalId: goal.id,
+    linkedScheduleBlockId: blockDay1.id,
+    isManual: false,
+    createdAt: '',
+  };
+
+  const prog1 = calculateGoalProgress(goal, [timerSessionForBlock1], [], [], [], [blockDay1], '2026-11-15');
+  assert.equal(prog1.currentValue, 1.5, 'Day 1 should credit exactly 1.5 hours without double counting timer');
+  assert.equal(prog1.percentage, 50);
+  assert.equal(prog1.status, 'active');
+
+  // Day 2: 1.5h matched by Daily Planner task name -> hits 3/3h (100%) and auto-completes!
+  const blockDay2: ScheduleBlock = {
+    id: 'blk-day2',
+    title: '  typescript architecture ',
+    date: '2026-11-13',
+    startTime: '14:00',
+    endTime: '15:30',
+    plannedDuration: 90,
+    actualDuration: 90,
+    status: 'completed',
+    includeInWorkingTime: true,
+    category: 'Coding',
+    priority: 'high',
+    createdAt: '',
+    updatedAt: '',
+  };
+
+  const prog2 = calculateGoalProgress(goal, [timerSessionForBlock1], [], [], [], [blockDay1, blockDay2], '2026-11-15');
+  assert.equal(prog2.currentValue, 3);
+  assert.equal(prog2.percentage, 100);
+  assert.equal(prog2.targetAchieved, true);
+  assert.equal(prog2.status, 'completed');
+
+  // Reopen Day 2 block -> drops back to 1.5h (50%) and status reverts to active
+  const reopenedDay2: ScheduleBlock = { ...blockDay2, status: 'scheduled', actualDuration: 0 };
+  const progReverted = calculateGoalProgress(goal, [timerSessionForBlock1], [], [], [], [blockDay1, reopenedDay2], '2026-11-15');
+  assert.equal(progReverted.currentValue, 1.5);
+  assert.equal(progReverted.percentage, 50);
+  assert.equal(progReverted.targetAchieved, false);
+  assert.equal(progReverted.status, 'active');
+});

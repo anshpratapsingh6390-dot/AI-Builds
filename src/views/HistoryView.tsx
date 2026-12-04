@@ -59,6 +59,9 @@ export const HistoryView: React.FC = () => {
 
   // Daily review fields
   const [dailyDate, setDailyDate] = useState(selectedDate);
+  useEffect(() => {
+    setDailyDate(selectedDate);
+  }, [selectedDate]);
   const [whatWentWell, setWhatWentWell] = useState('');
   const [whatDidNotGoWell, setWhatDidNotGoWell] = useState('');
   const [delaysReason, setDelaysReason] = useState('');

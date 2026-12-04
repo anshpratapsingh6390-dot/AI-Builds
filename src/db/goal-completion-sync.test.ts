@@ -8,7 +8,10 @@ import {
   calculateGoalProgress,
   doesBlockMatchGoalByName,
   evaluateGoalStatus,
+  getGoalEffectiveProgressMethod,
   getMatchingScheduleBlocksForGoal,
+  getOutOfWindowLinkedBlocksForGoal,
+  isProductiveCategoryDefault,
   normalizeActivityName,
   prepareGoalCompletionPatch,
   prepareGoalReopenPatch,
@@ -684,4 +687,48 @@ test('Multi-alias matching, date-window bounds, exclusions, edits/renames, multi
   assert.equal(progAfterRename.currentValue, 3);
   assert.equal(progAfterRename.percentage, 30);
 });
+
+test('Regression: productive category defaults, effective progress method, and out-of-window linked block detection', () => {
+  assert.equal(isProductiveCategoryDefault('Work'), true);
+  assert.equal(isProductiveCategoryDefault('Study'), true);
+  assert.equal(isProductiveCategoryDefault('Coding'), true);
+  assert.equal(isProductiveCategoryDefault('Break'), false);
+  assert.equal(isProductiveCategoryDefault('Personal'), false);
+  assert.equal(isProductiveCategoryDefault('Sleep'), false);
+
+  const durationGoal = makeGoal({
+    id: 'goal-win-1',
+    startDate: '2026-11-15',
+    targetDate: '2026-11-20',
+    linkedScheduleBlockIds: ['blk-before', 'blk-inside', 'blk-after', 'blk-cancelled'],
+  });
+  assert.equal(getGoalEffectiveProgressMethod(durationGoal), 'automatic_time');
+
+  const blocks: ScheduleBlock[] = [
+    makeBlock({ id: 'blk-before', date: '2026-11-10', linkedGoalId: durationGoal.id }),
+    makeBlock({ id: 'blk-inside', date: '2026-11-18', linkedGoalId: durationGoal.id }),
+    makeBlock({ id: 'blk-after', date: '2026-11-25', linkedGoalId: durationGoal.id }),
+    makeBlock({ id: 'blk-cancelled', date: '2026-11-01', status: 'cancelled', linkedGoalId: durationGoal.id }),
+    makeBlock({ id: 'blk-unlinked', date: '2026-11-01' }),
+  ];
+
+  const outOfWindow = getOutOfWindowLinkedBlocksForGoal(durationGoal, blocks);
+  assert.deepEqual(
+    outOfWindow.map((b) => b.id).sort(),
+    ['blk-after', 'blk-before']
+  );
+
+  // Expanding the goal window to include linked blocks makes previously excluded blocks count immediately
+  const expandedGoal: Goal = {
+    ...durationGoal,
+    startDate: '2026-11-10',
+    targetDate: '2026-11-25',
+  };
+  assert.equal(getOutOfWindowLinkedBlocksForGoal(expandedGoal, blocks).length, 0);
+  const prog = calculateGoalProgress(expandedGoal, [], [], [], [], blocks, '2026-11-18');
+  // 3 non-cancelled blocks * 2h each = 6h (60%)
+  assert.equal(prog.currentValue, 6);
+  assert.equal(prog.percentage, 60);
+});
+
 

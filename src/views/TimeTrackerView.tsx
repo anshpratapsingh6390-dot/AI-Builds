@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Clock,
   Play,
@@ -20,6 +20,7 @@ import {
 import { useLifeOS, useTimerElapsed } from '../context/LifeOSContext';
 import { TimeSession } from '../types';
 import { formatDuration, getTodayDateString, parseDate } from '../utils/dateUtils';
+import { calculateCreditedWorkingTime } from '../utils/rules';
 import { StatCard } from '../components/StatCard';
 
 export const TimeTrackerView: React.FC = () => {
@@ -58,6 +59,9 @@ export const TimeTrackerView: React.FC = () => {
   const [manualMinutes, setManualMinutes] = useState(45);
   const [manualCategory, setManualCategory] = useState(categories[0]?.name || 'Study');
   const [manualDate, setManualDate] = useState(selectedDate);
+  useEffect(() => {
+    setManualDate(selectedDate);
+  }, [selectedDate]);
   const [manualTaskId, setManualTaskId] = useState('');
   const [manualHabitId, setManualHabitId] = useState('');
   const [manualGoalId, setManualGoalId] = useState('');
@@ -91,19 +95,21 @@ export const TimeTrackerView: React.FC = () => {
     .filter((s) => s.startTime.startsWith(selectedDate))
     .sort((a, b) => b.startTime.localeCompare(a.startTime));
 
-  const totalTrackedMinutes = daySessions.reduce((sum, s) => sum + s.durationMinutes, 0);
+  // Unified working time metrics (matches Dashboard & Daily Planner)
+  const workingTimeMetrics = useMemo(
+    () => calculateCreditedWorkingTime(selectedDate, scheduleBlocks, timeSessions, tasks),
+    [selectedDate, scheduleBlocks, timeSessions, tasks]
+  );
 
-  // Planned minutes from schedule blocks
-  const dayBlocks = scheduleBlocks.filter((b) => b.date === selectedDate && b.status !== 'cancelled');
-  const totalPlannedMinutes = dayBlocks.reduce((sum, b) => sum + (b.plannedDuration || 0), 0);
-  const varianceMinutes = totalTrackedMinutes - totalPlannedMinutes;
+  const dayBlocks = scheduleBlocks.filter(
+    (b) => b.date === selectedDate && b.status !== 'cancelled' && b.includeInWorkingTime !== false
+  );
+  const totalTrackedMinutes = workingTimeMetrics.totalTrackedMinutes;
+  const totalPlannedMinutes = workingTimeMetrics.totalPlannedMinutes;
+  const varianceMinutes = workingTimeMetrics.varianceMinutes;
 
-  // Breakdown by category
-  const categoryMinutesMap = new Map<string, number>();
-  daySessions.forEach((s) => {
-    const curr = categoryMinutesMap.get(s.category) || 0;
-    categoryMinutesMap.set(s.category, curr + s.durationMinutes);
-  });
+  // Breakdown by category from unified working time
+  const categoryMinutesMap = workingTimeMetrics.categoryBreakdown;
 
   const handleStartNewSession = (e: React.FormEvent) => {
     e.preventDefault();
@@ -314,11 +320,13 @@ export const TimeTrackerView: React.FC = () => {
                     className="bg-transparent text-neutral-300 focus:outline-none text-xs"
                   >
                     <option value="">Link Goal (Optional)</option>
-                    {goals.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.title}
-                      </option>
-                    ))}
+                    {goals
+                      .filter((g) => !g.isArchived && g.status !== 'archived')
+                      .map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.title}
+                        </option>
+                      ))}
                   </select>
                 </div>
               </div>

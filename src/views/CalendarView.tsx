@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -21,6 +21,7 @@ import {
   getTodayDateString,
   parseDate,
 } from '../utils/dateUtils';
+import { calculateCreditedWorkingTime } from '../utils/rules';
 import { ViewType } from '../components/AppSidebar';
 
 interface CalendarViewProps {
@@ -38,9 +39,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ onNavigate }) => {
     setSelectedDate,
   } = useLifeOS();
 
-  const [calMode, setCalMode] = useState<'month' | 'week'>('month');
   const [currentYear, setCurrentYear] = useState(parseDate(selectedDate).getFullYear());
   const [currentMonth, setCurrentMonth] = useState(parseDate(selectedDate).getMonth());
+
+  useEffect(() => {
+    const parsed = parseDate(selectedDate);
+    setCurrentYear(parsed.getFullYear());
+    setCurrentMonth(parsed.getMonth());
+  }, [selectedDate]);
 
   const todayStr = getTodayDateString();
 
@@ -80,7 +86,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ onNavigate }) => {
   const selBlocks = scheduleBlocks.filter((b) => b.date === selectedDate);
   const selOccurrences = occurrences.filter((o) => o.date === selectedDate);
   const selSessions = timeSessions.filter((s) => s.startTime.startsWith(selectedDate));
-  const selTrackedMinutes = selSessions.reduce((sum, s) => sum + s.durationMinutes, 0);
+  const selTrackedMinutes = calculateCreditedWorkingTime(selectedDate, scheduleBlocks, timeSessions, tasks).totalTrackedMinutes;
 
   const monthName = new Date(currentYear, currentMonth, 1).toLocaleDateString('en-US', {
     month: 'long',
@@ -161,8 +167,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ onNavigate }) => {
               const dayTasks = tasks.filter((t) => t.dueDate === dStr);
               const dayBlocks = scheduleBlocks.filter((b) => b.date === dStr);
               const dayOccs = occurrences.filter((o) => o.date === dStr && o.status === 'completed');
-              const daySessions = timeSessions.filter((s) => s.startTime.startsWith(dStr));
-              const dayMinutes = daySessions.reduce((s, item) => s + item.durationMinutes, 0);
+              const dayMinutes = calculateCreditedWorkingTime(dStr, scheduleBlocks, timeSessions, tasks).totalTrackedMinutes;
 
               return (
                 <div

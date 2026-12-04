@@ -26,8 +26,10 @@ import { GoalHorizon, GoalStatus } from '../types';
 import {
   calculateGoalProgress,
   doesBlockMatchGoalByName,
+  getGoalEffectiveProgressMethod,
   getGoalMatchingTaskNames,
   getMatchingScheduleBlocksForGoal,
+  getOutOfWindowLinkedBlocksForGoal,
 } from '../utils/rules';
 import { getTodayDateString, formatDuration } from '../utils/dateUtils';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -46,6 +48,8 @@ export const GoalsView: React.FC = () => {
     occurrences,
     milestones,
     deleteGoal,
+    updateGoal,
+    updateScheduleBlock,
     archiveGoal,
     completeGoal,
     reopenGoal,
@@ -324,7 +328,7 @@ export const GoalsView: React.FC = () => {
         {/* Status Tabs */}
         <div className="flex items-center gap-1 overflow-x-auto text-xs font-semibold">
           {[
-            { id: 'all', label: 'All Goals', count: totalCount },
+            { id: 'all', label: 'All Goals', count: Math.max(0, totalCount - archivedCount) },
             { id: 'active', label: 'Active', count: activeCount },
             { id: 'upcoming', label: 'Upcoming', count: upcomingCount },
             { id: 'completed', label: 'Completed', count: completedCount },
@@ -897,7 +901,10 @@ export const GoalsView: React.FC = () => {
               {/* Matched & Linked Daily Planner Activities */}
               {(() => {
                 const matchedBlocks = getMatchingScheduleBlocksForGoal(selectedGoal, scheduleBlocks);
+                const outOfWindowBlocks = getOutOfWindowLinkedBlocksForGoal(selectedGoal, scheduleBlocks);
                 const explicitSet = new Set(selectedGoal.linkedScheduleBlockIds || []);
+                const effectiveMethod = getGoalEffectiveProgressMethod(selectedGoal);
+                const hasAnyLinkedBlocks = matchedBlocks.length > 0 || outOfWindowBlocks.length > 0;
                 return (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -914,13 +921,83 @@ export const GoalsView: React.FC = () => {
                             type: 'info',
                           });
                         }}
-                        className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-neutral-800 hover:bg-neutral-750 text-indigo-300 border border-neutral-700 text-[10px] font-semibold"
+                        className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-neutral-800 hover:bg-neutral-750 text-indigo-300 border border-neutral-700 text-[10px] font-semibold cursor-pointer"
                         title="Re-scan Daily Planner records and update goal status"
                       >
                         <RefreshCw className="w-3 h-3" />
                         <span>Sync Now</span>
                       </button>
                     </div>
+
+                    {effectiveMethod !== 'automatic_time' && hasAnyLinkedBlocks && (
+                      <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300 space-y-2">
+                        <div className="flex items-start gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                          <span>
+                            This goal uses <strong>{effectiveMethod}</strong> tracking, so Daily Planner hours won&apos;t update the meter.
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await updateGoal(selectedGoal.id, {
+                              progressMethod: 'automatic_time',
+                              goalType: 'duration',
+                              unit:
+                                !selectedGoal.unit ||
+                                selectedGoal.unit === 'tasks' ||
+                                selectedGoal.unit === '%'
+                                  ? 'hours'
+                                  : selectedGoal.unit,
+                            });
+                            setFeedbackBanner({
+                              message: `Switched "${selectedGoal.title}" to automatic Daily Planner hours tracking.`,
+                              type: 'success',
+                            });
+                          }}
+                          className="w-full px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-semibold text-[10px] cursor-pointer"
+                        >
+                          Track Hours Automatically
+                        </button>
+                      </div>
+                    )}
+
+                    {outOfWindowBlocks.length > 0 && (
+                      <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300 space-y-2">
+                        <div className="flex items-start gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                          <span>
+                            {outOfWindowBlocks.length} linked planner{' '}
+                            {outOfWindowBlocks.length === 1 ? 'block is' : 'blocks are'} outside {selectedGoal.startDate} – {selectedGoal.targetDate} and not counted yet.
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const dates = outOfWindowBlocks.map((b) => b.date).filter(Boolean);
+                            const nextStart = dates.reduce(
+                              (acc, d) => (d < acc ? d : acc),
+                              selectedGoal.startDate || dates[0]
+                            );
+                            const nextEnd = dates.reduce(
+                              (acc, d) => (d > acc ? d : acc),
+                              selectedGoal.targetDate || dates[0]
+                            );
+                            await updateGoal(selectedGoal.id, {
+                              startDate: nextStart,
+                              targetDate: nextEnd,
+                            });
+                            setFeedbackBanner({
+                              message: `Expanded goal dates (${nextStart} to ${nextEnd}) to include linked blocks.`,
+                              type: 'success',
+                            });
+                          }}
+                          className="w-full px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-semibold text-[10px] cursor-pointer"
+                        >
+                          Expand Goal Dates to Include
+                        </button>
+                      </div>
+                    )}
 
                     {matchedBlocks.length === 0 ? (
                       <p className="text-[11px] text-neutral-500 italic p-3 rounded-xl bg-neutral-950 border border-neutral-850">
@@ -961,9 +1038,14 @@ export const GoalsView: React.FC = () => {
                                     {isNameMatch ? (isDirect ? 'Linked + Name Match' : 'Auto-matched') : 'Linked'}
                                   </span>
                                   {!isEligibleWork && (
-                                    <span className="text-[9px] px-1.5 py-0.2 rounded bg-neutral-800 text-neutral-400">
-                                      Non-working
-                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => updateScheduleBlock(b.id, { includeInWorkingTime: true })}
+                                      className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 font-semibold cursor-pointer"
+                                      title="This block is excluded from working time so it contributes 0m. Click to enable working time sync."
+                                    >
+                                      Enable Sync
+                                    </button>
                                   )}
                                 </div>
                                 <span className="text-[10px] text-neutral-500 font-mono">

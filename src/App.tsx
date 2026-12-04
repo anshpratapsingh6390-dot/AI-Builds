@@ -3,12 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { LifeOSProvider, useLifeOS } from './context/LifeOSContext';
 import { AppSidebar, ViewType } from './components/AppSidebar';
 import { AppHeader } from './components/AppHeader';
 import { QuickAddModal } from './components/QuickAddModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAUpdatePrompt } from './components/PWAUpdatePrompt';
 import { DashboardView } from './views/DashboardView';
 import { DailyPlannerView } from './views/DailyPlannerView';
 import { TasksView } from './views/TasksView';
@@ -25,10 +26,45 @@ import { WoliAIProvider } from './context/WoliAIContext';
 
 import { Trophy, X as CloseIcon, ArrowRight } from 'lucide-react';
 
+const VALID_VIEWS: readonly ViewType[] = [
+  'dashboard',
+  'planner',
+  'tasks',
+  'habits',
+  'timer',
+  'goals',
+  'calendar',
+  'analytics',
+  'history',
+  'settings',
+  'assistant',
+];
+const ACTIVE_VIEW_STORAGE_KEY = 'woli_os_active_view';
+
+function readInitialView(): ViewType {
+  try {
+    const saved = sessionStorage.getItem(ACTIVE_VIEW_STORAGE_KEY);
+    if (saved && VALID_VIEWS.includes(saved as ViewType)) {
+      return saved as ViewType;
+    }
+  } catch {
+    // ignore storage errors in restricted contexts
+  }
+  return 'dashboard';
+}
+
 function LifeOSContent() {
-  const [currentView, setCurrentView] = useState<ViewType>('dashboard');
+  const [currentView, setCurrentView] = useState<ViewType>(readInitialView);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const { loading, recentGoalCompletionAlert, dismissGoalCompletionAlert } = useLifeOS();
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(ACTIVE_VIEW_STORAGE_KEY, currentView);
+    } catch {
+      // ignore storage errors
+    }
+  }, [currentView]);
 
   if (loading) {
     return (
@@ -106,7 +142,10 @@ function LifeOSContent() {
         {/* Main Content Area */}
         <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden">
           {/* Persistent App Header */}
-          <AppHeader onToggleMobileNav={() => setMobileNavOpen((o) => !o)} />
+          <AppHeader
+            onToggleMobileNav={() => setMobileNavOpen((o) => !o)}
+            onNavigate={setCurrentView}
+          />
 
           {/* Scrollable View Container */}
           <main className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 max-w-7xl w-full mx-auto">
@@ -132,6 +171,9 @@ function LifeOSContent() {
 
         {/* Offline Status & IndexedDB Notification */}
         <OfflineIndicator />
+
+        {/* User-Controlled App Update Prompt (never auto-reloads) */}
+        <PWAUpdatePrompt />
       </div>
     </WoliAIProvider>
   );

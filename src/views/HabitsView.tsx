@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Repeat,
   Plus,
@@ -51,9 +51,13 @@ export const HabitsView: React.FC = () => {
 
   // Selected date for detailed inspection
   const [inspectDate, setInspectDate] = useState<string>(selectedDate);
+  useEffect(() => {
+    setInspectDate(selectedDate);
+  }, [selectedDate]);
 
   // Occurrence quantity modal state
   const [quantityModalHabit, setQuantityModalHabit] = useState<Habit | null>(null);
+  const [quantityModalDate, setQuantityModalDate] = useState<string>(selectedDate);
   const [inputQuantity, setInputQuantity] = useState<number>(0);
   const [inputDuration, setInputDuration] = useState<number>(0);
   const [inputNotes, setInputNotes] = useState<string>('');
@@ -99,6 +103,7 @@ export const HabitsView: React.FC = () => {
   const handleOpenQuantityModal = (habit: Habit, date: string) => {
     const existing = occurrences.find((o) => o.habitId === habit.id && o.date === date);
     setQuantityModalHabit(habit);
+    setQuantityModalDate(date);
     setInputQuantity(existing?.completedQuantity || habit.targetQuantity);
     setInputDuration(existing?.completedDuration || (habit.targetType === 'duration' ? habit.targetQuantity : 0));
     setInputNotes(existing?.notes || '');
@@ -111,7 +116,7 @@ export const HabitsView: React.FC = () => {
 
     await recordHabitOccurrence(
       quantityModalHabit.id,
-      inspectDate,
+      quantityModalDate,
       status,
       inputQuantity,
       inputDuration,
@@ -561,7 +566,7 @@ export const HabitsView: React.FC = () => {
             <h3 className="text-base font-bold text-neutral-100">
               Record Habit: {quantityModalHabit.name}
             </h3>
-            <p className="text-xs text-neutral-400">Date: {inspectDate}</p>
+            <p className="text-xs text-neutral-400">Date: {quantityModalDate}</p>
 
             <div className="space-y-3">
               <div>
