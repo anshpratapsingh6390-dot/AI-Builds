@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   LayoutDashboard,
   CalendarDays,
@@ -45,7 +45,7 @@ interface NavItem {
   badgeColor?: string;
 }
 
-export const AppSidebar: React.FC<AppSidebarProps> = ({
+export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
   currentView,
   onSelectView,
   mobileOpen,
@@ -55,10 +55,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
   // Calculate overdue tasks count for badge
   const todayStr = formatDateIso(new Date());
-  const overdueCount = tasks.filter((t) => {
-    if (t.status === 'completed' || t.status === 'cancelled' || t.status === 'skipped') return false;
-    return t.dueDate && t.dueDate < todayStr;
-  }).length;
+  const overdueCount = useMemo(
+    () =>
+      tasks.filter((t) => {
+        if (t.status === 'completed' || t.status === 'cancelled' || t.status === 'skipped') return false;
+        return t.dueDate && t.dueDate < todayStr;
+      }).length,
+    [tasks, todayStr]
+  );
 
   const navItems: NavItem[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -180,4 +184,4 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       )}
     </>
   );
-};
+});

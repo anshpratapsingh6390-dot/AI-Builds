@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { LifeOSProvider, useLifeOS } from './context/LifeOSContext';
 import { AppSidebar, ViewType } from './components/AppSidebar';
 import { AppHeader } from './components/AppHeader';
@@ -57,6 +57,9 @@ function LifeOSContent() {
   const [currentView, setCurrentView] = useState<ViewType>(readInitialView);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const { loading, recentGoalCompletionAlert, dismissGoalCompletionAlert } = useLifeOS();
+  const handleToggleMobileNav = useCallback(() => setMobileNavOpen((o) => !o), []);
+  const handleCloseMobileNav = useCallback(() => setMobileNavOpen(false), []);
+  const handleOpenFullAssistant = useCallback(() => setCurrentView('assistant'), []);
 
   useEffect(() => {
     try {
@@ -136,14 +139,14 @@ function LifeOSContent() {
           currentView={currentView}
           onSelectView={setCurrentView}
           mobileOpen={mobileNavOpen}
-          onCloseMobile={() => setMobileNavOpen(false)}
+          onCloseMobile={handleCloseMobileNav}
         />
 
         {/* Main Content Area */}
         <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden">
           {/* Persistent App Header */}
           <AppHeader
-            onToggleMobileNav={() => setMobileNavOpen((o) => !o)}
+            onToggleMobileNav={handleToggleMobileNav}
             onNavigate={setCurrentView}
           />
 
@@ -164,7 +167,7 @@ function LifeOSContent() {
         </div>
 
         {/* Gemini-in-Sheets style Docked Right-Side WOLI AI Agent Panel */}
-        <FloatingAIAssistant onOpenFullView={() => setCurrentView('assistant')} />
+        <FloatingAIAssistant onOpenFullView={handleOpenFullAssistant} />
 
         {/* Universal Quick Add Modal */}
         <QuickAddModal />

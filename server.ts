@@ -15,8 +15,10 @@ import {
 } from './server/woliAgent.ts';
 
 import {
+  getNoOpViteClientModule,
   getViteMiddlewareServerOptions,
   parseServerPort,
+  shouldStubViteClient,
 } from './server/serverConfig.ts';
 
 dotenv.config();
@@ -216,39 +218,114 @@ app.post('/api/woli-ai/transcribe', async (req, res) => {
 // Setup Vite middleware in dev or static files in production
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
+  let activeVite: { close: () => Promise<void> } | null = null;
+  let isShuttingDown = false;
+
+  const shutdown = async () => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+    try {
+      if (activeVite) {
+        await activeVite.close();
+      }
+    } catch {
+      // ignore close errors during shutdown
+    }
+    httpServer.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 1500).unref();
+  };
+
+  process.once('SIGTERM', () => void shutdown());
+  process.once('SIGINT', () => void shutdown());
+
+  const listenWithRetry = (maxRetries = 5, retryDelayMs = 300) => {
+    let attempts = 0;
+
+    const tryListen = () => {
+      attempts += 1;
+      httpServer.listen(PORT, '0.0.0.0');
+    };
+
+    httpServer.on('listening', () => {
+      console.log(`WOLI OS server running at http://0.0.0.0:${PORT}`);
+    });
+
+    httpServer.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EADDRINUSE' && attempts < maxRetries && !isShuttingDown) {
+        console.warn(
+          `[WOLI OS Server] Port ${PORT} busy (attempt ${attempts}/${maxRetries}), retrying in ${retryDelayMs}ms...`
+        );
+        setTimeout(tryListen, retryDelayMs);
+        return;
+      }
+      console.error('[WOLI OS Server] HTTP listen error:', err);
+      process.exit(1);
+    });
+
+    tryListen();
+  };
 
   if (!isProd) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: getViteMiddlewareServerOptions(httpServer, process.env),
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.resolve(__dirname, 'dist');
-    app.use(
-      express.static(distPath, {
-        setHeaders: (res, filePath) => {
-          if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
-            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-          }
-        },
+    let viteError: Error | null = null;
+    const vitePromise = import('vite')
+      .then(({ createServer: createViteServer }) =>
+        createViteServer({
+          server: getViteMiddlewareServerOptions(httpServer, process.env),
+          appType: 'spa',
+        })
+      )
+      .then((vite) => {
+        activeVite = vite;
+        return vite;
       })
-    );
-    app.get('*', (_req, res) => {
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      res.sendFile(path.resolve(distPath, 'index.html'));
+      .catch((err) => {
+        viteError = err instanceof Error ? err : new Error(String(err));
+        console.error('[WOLI OS Server] Vite initialization failed:', viteError);
+        throw viteError;
+      });
+
+    if (shouldStubViteClient(process.env)) {
+      const noOpViteClient = getNoOpViteClientModule();
+      app.get('/@vite/client', (_req, res) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(noOpViteClient);
+      });
+    }
+
+    app.use((req, res, next) => {
+      if (viteError) {
+        return res.status(500).send(`Vite initialization error: ${viteError.message}`);
+      }
+      vitePromise
+        .then((vite) => vite.middlewares(req, res, next))
+        .catch((err) => next(err));
     });
+
+    // Listen immediately so container port probes and /api/health succeed without waiting on cold Vite boot
+    listenWithRetry();
+    await vitePromise;
+    return;
   }
 
-  httpServer.on('error', (err) => {
-    console.error('[WOLI OS Server] HTTP listen error:', err);
-    process.exit(1);
+  const distPath = path.resolve(__dirname, 'dist');
+  app.use(
+    express.static(distPath, {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        }
+      },
+    })
+  );
+  app.get('*', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.sendFile(path.resolve(distPath, 'index.html'));
   });
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`WOLI OS server running at http://0.0.0.0:${PORT}`);
-  });
+  listenWithRetry();
 }
 
 startServer().catch((err) => {

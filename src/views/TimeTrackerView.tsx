@@ -23,6 +23,28 @@ import { formatDuration, getTodayDateString, parseDate } from '../utils/dateUtil
 import { calculateCreditedWorkingTime } from '../utils/rules';
 import { StatCard } from '../components/StatCard';
 
+const LiveStopwatchDigits = React.memo(function LiveStopwatchDigits() {
+  const timerElapsedSeconds = useTimerElapsed();
+  const h = String(Math.floor(timerElapsedSeconds / 3600)).padStart(2, '0');
+  const m = String(Math.floor((timerElapsedSeconds % 3600) / 60)).padStart(2, '0');
+  const s = String(timerElapsedSeconds % 60).padStart(2, '0');
+
+  return (
+    <div className="flex items-center justify-center font-mono text-5xl sm:text-7xl font-extrabold tracking-tighter text-neutral-100 select-none tabular-nums">
+      <span className="w-20 sm:w-28 text-center">{h}</span>
+      <span className="text-neutral-600">:</span>
+      <span className="w-20 sm:w-28 text-center">{m}</span>
+      <span className="text-neutral-600">:</span>
+      <span className="w-20 sm:w-28 text-center text-indigo-400">{s}</span>
+    </div>
+  );
+});
+
+const LiveElapsedMinutesLabel = React.memo(function LiveElapsedMinutesLabel() {
+  const timerElapsedSeconds = useTimerElapsed();
+  return <>{formatDuration(Math.max(1, Math.round(timerElapsedSeconds / 60)))}</>;
+});
+
 export const TimeTrackerView: React.FC = () => {
   const {
     timeSessions,
@@ -42,7 +64,6 @@ export const TimeTrackerView: React.FC = () => {
     updateTimeSession,
     deleteTimeSession,
   } = useLifeOS();
-  const timerElapsedSeconds = useTimerElapsed();
 
   // Active timer configuration state (when starting a new session)
   const [timerTitle, setTimerTitle] = useState('');
@@ -76,24 +97,14 @@ export const TimeTrackerView: React.FC = () => {
   const [editGoalId, setEditGoalId] = useState('');
   const [editNotes, setEditNotes] = useState('');
 
-  // Format timer seconds into HH:MM:SS
-  const formatTimerDigits = (totalSec: number) => {
-    const h = Math.floor(totalSec / 3600);
-    const m = Math.floor((totalSec % 3600) / 60);
-    const s = totalSec % 60;
-    return {
-      h: String(h).padStart(2, '0'),
-      m: String(m).padStart(2, '0'),
-      s: String(s).padStart(2, '0'),
-    };
-  };
-
-  const digits = formatTimerDigits(timerElapsedSeconds);
-
   // Filter sessions for selected date
-  const daySessions = timeSessions
-    .filter((s) => s.startTime.startsWith(selectedDate))
-    .sort((a, b) => b.startTime.localeCompare(a.startTime));
+  const daySessions = useMemo(
+    () =>
+      timeSessions
+        .filter((s) => s.startTime.startsWith(selectedDate))
+        .sort((a, b) => b.startTime.localeCompare(a.startTime)),
+    [timeSessions, selectedDate]
+  );
 
   // Unified working time metrics (matches Dashboard & Daily Planner)
   const workingTimeMetrics = useMemo(
@@ -101,8 +112,12 @@ export const TimeTrackerView: React.FC = () => {
     [selectedDate, scheduleBlocks, timeSessions, tasks]
   );
 
-  const dayBlocks = scheduleBlocks.filter(
-    (b) => b.date === selectedDate && b.status !== 'cancelled' && b.includeInWorkingTime !== false
+  const dayBlocks = useMemo(
+    () =>
+      scheduleBlocks.filter(
+        (b) => b.date === selectedDate && b.status !== 'cancelled' && b.includeInWorkingTime !== false
+      ),
+    [scheduleBlocks, selectedDate]
   );
   const totalTrackedMinutes = workingTimeMetrics.totalTrackedMinutes;
   const totalPlannedMinutes = workingTimeMetrics.totalPlannedMinutes;
@@ -199,14 +214,8 @@ export const TimeTrackerView: React.FC = () => {
             </span>
           </div>
 
-          {/* Large Digital Clock Face */}
-          <div className="flex items-center justify-center font-mono text-5xl sm:text-7xl font-extrabold tracking-tighter text-neutral-100 select-none">
-            <span className="w-20 sm:w-28 text-center">{digits.h}</span>
-            <span className="text-neutral-600">:</span>
-            <span className="w-20 sm:w-28 text-center">{digits.m}</span>
-            <span className="text-neutral-600">:</span>
-            <span className="w-20 sm:w-28 text-center text-indigo-400">{digits.s}</span>
-          </div>
+          {/* Large Digital Clock Face (isolated tick) */}
+          <LiveStopwatchDigits />
 
           {/* Stopwatch Controls */}
           {activeTimer ? (
@@ -501,7 +510,7 @@ export const TimeTrackerView: React.FC = () => {
           <div className="w-full max-w-md bg-neutral-900 border border-neutral-800 rounded-2xl p-6 shadow-2xl space-y-4">
             <h3 className="text-base font-bold text-neutral-100">Save Completed Session</h3>
             <p className="text-xs text-neutral-400">
-              You recorded {formatDuration(Math.round(timerElapsedSeconds / 60))}. Add optional reflection notes:
+              You recorded <LiveElapsedMinutesLabel />. Add optional reflection notes:
             </p>
 
             <textarea

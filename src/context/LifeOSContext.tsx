@@ -135,6 +135,52 @@ interface LifeOSContextType {
 const LifeOSContext = createContext<LifeOSContextType | null>(null);
 const TimerTickContext = createContext<number>(0);
 
+function triggerSubtleConfetti(opts: { particleCount: number; spread: number; origin: { y: number } }) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    requestAnimationFrame(() => {
+      try {
+        confetti({ ...opts, disableForReducedMotion: true });
+      } catch {
+        // ignore in non-browser
+      }
+    });
+  } catch {
+    // ignore
+  }
+}
+
+const TimerTickProvider: React.FC<{ activeTimer: ActiveTimerState | null; children: React.ReactNode }> = ({
+  activeTimer,
+  children,
+}) => {
+  const [timerElapsedSeconds, setTimerElapsedSeconds] = useState(0);
+
+  useEffect(() => {
+    if (!activeTimer || !activeTimer.isRunning || activeTimer.isPaused) {
+      if (activeTimer && activeTimer.isPaused) {
+        setTimerElapsedSeconds(Math.floor(activeTimer.elapsedBeforePause / 1000));
+      } else if (!activeTimer) {
+        setTimerElapsedSeconds(0);
+      }
+      return;
+    }
+
+    const updateTime = () => {
+      const now = Date.now();
+      const totalMs = activeTimer.elapsedBeforePause + (now - activeTimer.startTime);
+      setTimerElapsedSeconds(Math.floor(totalMs / 1000));
+    };
+
+    updateTime();
+    const interval = setInterval(updateTime, 1000);
+    return () => clearInterval(interval);
+  }, [activeTimer]);
+
+  return <TimerTickContext.Provider value={timerElapsedSeconds}>{children}</TimerTickContext.Provider>;
+};
+
 export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [habits, setHabits] = useState<Habit[]>([]);
@@ -160,7 +206,6 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Active Timer state
   const [activeTimer, setActiveTimer] = useState<ActiveTimerState | null>(null);
-  const [timerElapsedSeconds, setTimerElapsedSeconds] = useState(0);
 
   // Global Goal Completion Notification state
   const [recentGoalCompletionAlert, setRecentGoalCompletionAlert] =
@@ -169,10 +214,12 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setRecentGoalCompletionAlert(null);
   }, []);
 
-  // Sync guards for Dexie reactive hooks & auto-completion persistence
+  // Sync guards for Dexie reactive hooks, coalesced refreshes & auto-completion persistence
   const internalMutationDepthRef = useRef(0);
   const isReconcilingRef = useRef(false);
   const externalRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshInFlightRef = useRef<Promise<void> | null>(null);
+  const refreshQueuedRef = useRef(false);
 
   const runInternalMutation = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
     internalMutationDepthRef.current += 1;
@@ -183,8 +230,15 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, []);
 
-  // Load database state
+  // Load database state (coalesces overlapping calls so rapid clicks never pile up duplicate reads)
   const refreshAll = useCallback(async () => {
+    if (refreshInFlightRef.current) {
+      refreshQueuedRef.current = true;
+      await refreshInFlightRef.current;
+      return;
+    }
+
+    const executeRefresh = async () => {
     try {
       const [
         t,
@@ -302,11 +356,7 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       if (newlyAutoCompletedAlert) {
         setRecentGoalCompletionAlert(newlyAutoCompletedAlert);
-        try {
-          confetti({ particleCount: 55, spread: 70, origin: { y: 0.7 } });
-        } catch {
-          // ignore in non-browser
-        }
+        triggerSubtleConfetti({ particleCount: 45, spread: 65, origin: { y: 0.7 } });
       } else if (autoRevertedIds.size > 0) {
         setRecentGoalCompletionAlert((prev) =>
           prev && autoRevertedIds.has(prev.goalId) ? null : prev
@@ -337,6 +387,20 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } finally {
       setLoading(false);
     }
+    };
+
+    const runLoop = async () => {
+      do {
+        refreshQueuedRef.current = false;
+        await executeRefresh();
+      } while (refreshQueuedRef.current);
+    };
+
+    const promise = runLoop().finally(() => {
+      refreshInFlightRef.current = null;
+    });
+    refreshInFlightRef.current = promise;
+    await promise;
   }, [runInternalMutation]);
 
   // Initialize DB on boot & subscribe to external IndexedDB mutations without polling
@@ -388,28 +452,7 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [refreshAll]);
 
-  // Timer Tick Engine based on Date.now() timestamp
-  useEffect(() => {
-    if (!activeTimer || !activeTimer.isRunning || activeTimer.isPaused) {
-      if (activeTimer && activeTimer.isPaused) {
-        setTimerElapsedSeconds(Math.floor(activeTimer.elapsedBeforePause / 1000));
-      } else if (!activeTimer) {
-        setTimerElapsedSeconds(0);
-      }
-      return;
-    }
-
-    const updateTime = () => {
-      const now = Date.now();
-      const currentSpan = now - activeTimer.startTime;
-      const totalMs = activeTimer.elapsedBeforePause + currentSpan;
-      setTimerElapsedSeconds(Math.floor(totalMs / 1000));
-    };
-
-    updateTime();
-    const interval = setInterval(updateTime, 1000);
-    return () => clearInterval(interval);
-  }, [activeTimer]);
+  // Timer ticking is isolated inside TimerTickProvider so LifeOSProvider never re-renders every second.
 
   // Persist timer state to DB so refreshing keeps active session
   const saveTimerToSettings = useCallback(async (timer: ActiveTimerState | null) => {
@@ -538,13 +581,11 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
 
     await saveTimerToSettings(null);
-    setTimerElapsedSeconds(0);
     await refreshAll();
   }, [activeTimer, refreshAll, runInternalMutation, saveTimerToSettings]);
 
   const discardTimer = useCallback(() => {
     saveTimerToSettings(null);
-    setTimerElapsedSeconds(0);
   }, [saveTimerToSettings]);
 
   const recalculateTaskActualDuration = async (taskId: string) => {
@@ -656,14 +697,13 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     if (updates.status === 'completed' && current.status !== 'completed') {
       finalUpdates.completedAt = now;
-      try {
-        confetti({ particleCount: 40, spread: 60, origin: { y: 0.8 } });
-      } catch {
-        // ignore in non-browser
-      }
+      triggerSubtleConfetti({ particleCount: 35, spread: 55, origin: { y: 0.8 } });
     } else if (updates.status && updates.status !== 'completed') {
       finalUpdates.completedAt = undefined;
     }
+
+    // Optimistic UI update so task checkboxes respond instantaneously
+    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, ...finalUpdates } : t)));
 
     await runInternalMutation(async () => {
       await db.tasks.update(id, finalUpdates);
@@ -874,6 +914,48 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     notes?: string
   ) => {
     const now = new Date().toISOString();
+    // Optimistic UI update so habit taps feel instantaneous
+    setOccurrences((prev) => {
+      const idx = prev.findIndex((o) => o.habitId === habitId && o.date === date);
+      if (idx >= 0) {
+        const existing = prev[idx];
+        if (status === 'missed' && existing.status === 'completed') {
+          return prev.filter((_, i) => i !== idx);
+        }
+        return prev.map((o, i) =>
+          i === idx
+            ? {
+                ...o,
+                status,
+                completedQuantity: qty !== undefined ? qty : o.completedQuantity,
+                completedDuration: duration !== undefined ? duration : o.completedDuration,
+                notes: notes !== undefined ? notes : o.notes,
+                completedAt: status === 'completed' ? now : o.completedAt,
+                updatedAt: now,
+              }
+            : o
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: `occ-${habitId}-${date}`,
+          habitId,
+          date,
+          status,
+          completedQuantity: qty || 0,
+          completedDuration: duration || 0,
+          notes: notes || '',
+          completedAt: status === 'completed' ? now : undefined,
+          updatedAt: now,
+        },
+      ];
+    });
+
+    if (status === 'completed') {
+      triggerSubtleConfetti({ particleCount: 30, spread: 50, origin: { y: 0.7 } });
+    }
+
     await runInternalMutation(async () => {
       const existing = await db.habitOccurrences.where({ habitId, date }).first();
 
@@ -906,14 +988,6 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
     });
-
-    if (status === 'completed') {
-      try {
-        confetti({ particleCount: 35, spread: 50, origin: { y: 0.7 } });
-      } catch {
-        // ignore
-      }
-    }
 
     await refreshAll();
   }, [refreshAll, runInternalMutation]);
@@ -981,6 +1055,11 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ) {
       effectiveUpdates.includeInWorkingTime = true;
     }
+
+    // Optimistic UI update so schedule block completion & toggle feel instantaneous
+    setScheduleBlocks((prev) =>
+      prev.map((b) => (b.id === id ? { ...b, ...effectiveUpdates, updatedAt: now } : b))
+    );
 
     await runInternalMutation(async () => {
       await db.scheduleBlocks.update(id, { ...effectiveUpdates, updatedAt: now });
@@ -1836,12 +1915,12 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Settings & Category
   const updateSettings = useCallback(async (updates: Partial<UserSettings>) => {
+    setSettings((prev) => ({ ...prev, ...updates }));
     const current = (await db.settings.get('current_user_settings')) || DEFAULT_SETTINGS;
     const merged = { ...current, ...updates };
     await db.settings.put(merged);
     setSettings(merged);
-    await refreshAll();
-  }, [refreshAll]);
+  }, []);
 
   const addCategory = useCallback(async (name: string, color: string, icon = 'tag') => {
     const id = `cat-${Date.now()}`;
@@ -2040,7 +2119,7 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   return (
     <LifeOSContext.Provider value={value}>
-      <TimerTickContext.Provider value={timerElapsedSeconds}>{children}</TimerTickContext.Provider>
+      <TimerTickProvider activeTimer={activeTimer}>{children}</TimerTickProvider>
     </LifeOSContext.Provider>
   );
 };

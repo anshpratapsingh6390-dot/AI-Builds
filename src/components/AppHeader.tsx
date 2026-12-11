@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useLifeOS, useTimerElapsed } from '../context/LifeOSContext';
 import { useWoliAI } from '../context/WoliAIContext';
+import { ActiveTimerState } from '../types';
 import { addDays, formatDateIso, parseDate } from '../utils/dateUtils';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ViewType } from './AppSidebar';
@@ -28,7 +29,71 @@ interface AppHeaderProps {
   onNavigate?: (view: ViewType) => void;
 }
 
-export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleMobileNav, onNavigate }) => {
+function formatTimerClock(sec: number) {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  return `${h > 0 ? `${h}:` : ''}${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+const HeaderTimerChip = React.memo(function HeaderTimerChip({
+  activeTimer,
+  onResume,
+  onPause,
+  onStop,
+}: {
+  activeTimer: ActiveTimerState;
+  onResume: () => void;
+  onPause: () => void;
+  onStop: () => void;
+}) {
+  const timerElapsedSeconds = useTimerElapsed();
+  return (
+    <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-indigo-950/40 border border-indigo-500/30 text-indigo-300 text-xs">
+      <span className="relative flex h-2 w-2">
+        {!activeTimer.isPaused && (
+          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span>
+        )}
+        <span className="relative inline-flex rounded-full h-2 w-2 bg-indigo-500"></span>
+      </span>
+      <span className="font-mono font-bold tracking-tight text-white tabular-nums">
+        {formatTimerClock(timerElapsedSeconds)}
+      </span>
+      <span className="hidden xl:inline text-neutral-400 truncate max-w-[120px]">
+        {activeTimer.title}
+      </span>
+
+      <div className="flex items-center gap-1 ml-1 pl-1.5 border-l border-indigo-500/30">
+        {activeTimer.isPaused ? (
+          <button
+            onClick={onResume}
+            className="p-1 rounded text-emerald-400 hover:bg-emerald-500/20"
+            aria-label="Resume timer"
+          >
+            <Play className="w-3.5 h-3.5" />
+          </button>
+        ) : (
+          <button
+            onClick={onPause}
+            className="p-1 rounded text-amber-400 hover:bg-amber-500/20"
+            aria-label="Pause timer"
+          >
+            <Pause className="w-3.5 h-3.5" />
+          </button>
+        )}
+        <button
+          onClick={onStop}
+          className="p-1 rounded text-rose-400 hover:bg-rose-500/20"
+          aria-label="Stop and save session"
+        >
+          <Square className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+});
+
+export const AppHeader: React.FC<AppHeaderProps> = React.memo(({ onToggleMobileNav, onNavigate }) => {
   const {
     selectedDate,
     setSelectedDate,
@@ -37,8 +102,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleMobileNav, onNavig
     resumeTimer,
     stopAndSaveTimer,
     setQuickAddOpen,
-    searchQuery,
-    setSearchQuery,
     settings,
     toggleTheme,
     tasks,
@@ -46,9 +109,10 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleMobileNav, onNavig
     habits,
     scheduleBlocks,
   } = useLifeOS();
-  const timerElapsedSeconds = useTimerElapsed();
   const { sidePanelOpen, toggleSidePanel, currentView } = useWoliAI();
 
+  const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [searchFocused, setSearchFocused] = useState(false);
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -63,7 +127,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleMobileNav, onNavig
   }, []);
 
   const searchResults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     if (!q) return [];
     const results: Array<{
       id: string;
@@ -149,7 +213,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleMobileNav, onNavig
       });
 
     return results.slice(0, 10);
-  }, [searchQuery, goals, scheduleBlocks, tasks, habits]);
+  }, [deferredSearchQuery, goals, scheduleBlocks, tasks, habits]);
 
   const handlePrevDay = () => {
     const prev = addDays(parseDate(selectedDate), -1);
@@ -165,14 +229,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleMobileNav, onNavig
     setSelectedDate(formatDateIso(new Date()));
   };
 
-  // Format timer seconds: HH:MM:SS
-  const formatTimer = (sec: number) => {
-    const h = Math.floor(sec / 3600);
-    const m = Math.floor((sec % 3600) / 60);
-    const s = sec % 60;
-    return `${h > 0 ? `${h}:` : ''}${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  };
-
   // Date label formatting
   const dateObj = parseDate(selectedDate);
   const isToday = selectedDate === formatDateIso(new Date());
@@ -184,7 +240,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleMobileNav, onNavig
   });
 
   return (
-    <header className="h-16 border-b border-neutral-800 bg-neutral-900/90 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
+    <header className="h-16 border-b border-neutral-800 bg-neutral-900 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
       {/* Left: Mobile Nav toggle + Date Nav */}
       <div className="flex items-center gap-3">
         <button
@@ -312,49 +368,14 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleMobileNav, onNavig
 
       {/* Right: Active Timer Widget + Quick Add */}
       <div className="flex items-center gap-3">
-        {/* Active Timer Floating Pill */}
+        {/* Active Timer Floating Pill (isolated timer tick) */}
         {activeTimer && (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-indigo-950/40 border border-indigo-500/30 text-indigo-300 text-xs animate-in fade-in">
-            <span className="relative flex h-2 w-2">
-              {!activeTimer.isPaused && (
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span>
-              )}
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-indigo-500"></span>
-            </span>
-            <span className="font-mono font-bold tracking-tight text-white">
-              {formatTimer(timerElapsedSeconds)}
-            </span>
-            <span className="hidden xl:inline text-neutral-400 truncate max-w-[120px]">
-              {activeTimer.title}
-            </span>
-
-            <div className="flex items-center gap-1 ml-1 pl-1.5 border-l border-indigo-500/30">
-              {activeTimer.isPaused ? (
-                <button
-                  onClick={resumeTimer}
-                  className="p-1 rounded text-emerald-400 hover:bg-emerald-500/20"
-                  aria-label="Resume timer"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                </button>
-              ) : (
-                <button
-                  onClick={pauseTimer}
-                  className="p-1 rounded text-amber-400 hover:bg-amber-500/20"
-                  aria-label="Pause timer"
-                >
-                  <Pause className="w-3.5 h-3.5" />
-                </button>
-              )}
-              <button
-                onClick={() => stopAndSaveTimer()}
-                className="p-1 rounded text-rose-400 hover:bg-rose-500/20"
-                aria-label="Stop and save session"
-              >
-                <Square className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
+          <HeaderTimerChip
+            activeTimer={activeTimer}
+            onResume={resumeTimer}
+            onPause={pauseTimer}
+            onStop={() => stopAndSaveTimer()}
+          />
         )}
 
         {/* Theme Toggle Button (Light / Dark) */}
@@ -403,4 +424,4 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleMobileNav, onNavig
       </div>
     </header>
   );
-};
+});

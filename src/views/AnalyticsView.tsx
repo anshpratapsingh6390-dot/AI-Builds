@@ -104,53 +104,72 @@ export const AnalyticsView: React.FC = () => {
   }
 
   // Filter records within period window
-  const periodTasks = tasks.filter((t) => {
-    if (!t.dueDate) return false;
-    return t.dueDate >= startDateStr && t.dueDate <= endDateStr;
-  });
+  const periodTasks = useMemo(
+    () =>
+      tasks.filter((t) => {
+        if (!t.dueDate) return false;
+        return t.dueDate >= startDateStr && t.dueDate <= endDateStr;
+      }),
+    [tasks, startDateStr, endDateStr]
+  );
 
-  const periodBlocks = scheduleBlocks.filter((b) => b.date >= startDateStr && b.date <= endDateStr);
+  const periodBlocks = useMemo(
+    () => scheduleBlocks.filter((b) => b.date >= startDateStr && b.date <= endDateStr),
+    [scheduleBlocks, startDateStr, endDateStr]
+  );
 
-  const periodSessions = timeSessions.filter((s) => {
-    const sDate = s.startTime.slice(0, 10);
-    return sDate >= startDateStr && sDate <= endDateStr;
-  });
+  const periodSessions = useMemo(
+    () =>
+      timeSessions.filter((s) => {
+        const sDate = s.startTime.slice(0, 10);
+        return sDate >= startDateStr && sDate <= endDateStr;
+      }),
+    [timeSessions, startDateStr, endDateStr]
+  );
 
-  const periodOccurrences = occurrences.filter((o) => o.date >= startDateStr && o.date <= endDateStr);
+  const periodOccurrences = useMemo(
+    () => occurrences.filter((o) => o.date >= startDateStr && o.date <= endDateStr),
+    [occurrences, startDateStr, endDateStr]
+  );
 
   // Period Metrics Calculations
-  const taskMetrics = calculateTaskCompletionRate(periodTasks);
-  const schedMetrics = calculateScheduleAdherence(periodBlocks, periodSessions);
+  const taskMetrics = useMemo(() => calculateTaskCompletionRate(periodTasks), [periodTasks]);
+  const schedMetrics = useMemo(
+    () => calculateScheduleAdherence(periodBlocks, periodSessions),
+    [periodBlocks, periodSessions]
+  );
 
   // Scheduled habits across the period (capped at today for long-range horizons)
-  let totalScheduledHabitSlots = 0;
-  let totalCompletedHabitSlots = 0;
-  if (daysInPeriod.length > 0) {
-    daysInPeriod.forEach((dStr) => {
-      const res = calculateHabitCompletionRate(habits, occurrences, dStr);
-      totalScheduledHabitSlots += res.scheduledCount;
-      totalCompletedHabitSlots += res.completedCount;
-    });
-  } else {
-    const todayIso = getTodayDateString();
-    const effectiveEndStr = endDateStr < todayIso ? endDateStr : todayIso;
-    if (startDateStr <= effectiveEndStr) {
-      let cursor = parseDate(startDateStr);
-      const endObj = parseDate(effectiveEndStr);
-      while (cursor <= endObj) {
-        const dStr = formatDateIso(cursor);
+  const { totalScheduledHabitSlots, totalCompletedHabitSlots, periodHabitRate } = useMemo(() => {
+    let scheduled = 0;
+    let completed = 0;
+    if (daysInPeriod.length > 0) {
+      daysInPeriod.forEach((dStr) => {
         const res = calculateHabitCompletionRate(habits, occurrences, dStr);
-        totalScheduledHabitSlots += res.scheduledCount;
-        totalCompletedHabitSlots += res.completedCount;
-        cursor = addDays(cursor, 1);
+        scheduled += res.scheduledCount;
+        completed += res.completedCount;
+      });
+    } else {
+      const todayIso = getTodayDateString();
+      const effectiveEndStr = endDateStr < todayIso ? endDateStr : todayIso;
+      if (startDateStr <= effectiveEndStr) {
+        let cursor = parseDate(startDateStr);
+        const endObj = parseDate(effectiveEndStr);
+        while (cursor <= endObj) {
+          const dStr = formatDateIso(cursor);
+          const res = calculateHabitCompletionRate(habits, occurrences, dStr);
+          scheduled += res.scheduledCount;
+          completed += res.completedCount;
+          cursor = addDays(cursor, 1);
+        }
       }
     }
-  }
-
-  const periodHabitRate =
-    totalScheduledHabitSlots > 0
-      ? Math.round((totalCompletedHabitSlots / totalScheduledHabitSlots) * 100)
-      : null;
+    return {
+      totalScheduledHabitSlots: scheduled,
+      totalCompletedHabitSlots: completed,
+      periodHabitRate: scheduled > 0 ? Math.round((completed / scheduled) * 100) : null,
+    };
+  }, [daysInPeriod, habits, occurrences, startDateStr, endDateStr]);
 
   const periodWorkingTime = useMemo(() => {
     return calculatePeriodWorkingTime(startDateStr, endDateStr, scheduleBlocks, timeSessions, tasks);
@@ -159,32 +178,46 @@ export const AnalyticsView: React.FC = () => {
   const totalTrackedMinutes = periodWorkingTime.totalTrackedMinutes;
 
   // Productivity score for the period
-  const scoreResult = calculateProductivityScore(
-    taskMetrics.rate,
-    periodHabitRate,
-    schedMetrics.adherenceRate,
-    settings.productivityWeights
+  const scoreResult = useMemo(
+    () =>
+      calculateProductivityScore(
+        taskMetrics.rate,
+        periodHabitRate,
+        schedMetrics.adherenceRate,
+        settings.productivityWeights
+      ),
+    [taskMetrics.rate, periodHabitRate, schedMetrics.adherenceRate, settings.productivityWeights]
   );
 
   // Category distribution using unified credited working time
   const categoryDistribution = periodWorkingTime.categoryBreakdown;
 
   // Daily trend data for weekly view
-  const weeklyDayData = daysInPeriod.map((dStr) => {
-    const d = parseDate(dStr);
-    const dayMetrics = periodWorkingTime.dayBreakdown.get(dStr) || calculateCreditedWorkingTime(dStr, scheduleBlocks, timeSessions, tasks);
-    return {
-      date: dStr,
-      label: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()],
-      dayNum: d.getDate(),
-      trackedMinutes: dayMetrics.totalTrackedMinutes,
-      plannedMinutes: dayMetrics.totalPlannedMinutes,
-    };
-  });
+  const weeklyDayData = useMemo(
+    () =>
+      daysInPeriod.map((dStr) => {
+        const d = parseDate(dStr);
+        const dayMetrics =
+          periodWorkingTime.dayBreakdown.get(dStr) ||
+          calculateCreditedWorkingTime(dStr, scheduleBlocks, timeSessions, tasks);
+        return {
+          date: dStr,
+          label: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()],
+          dayNum: d.getDate(),
+          trackedMinutes: dayMetrics.totalTrackedMinutes,
+          plannedMinutes: dayMetrics.totalPlannedMinutes,
+        };
+      }),
+    [daysInPeriod, periodWorkingTime, scheduleBlocks, timeSessions, tasks]
+  );
 
-  const maxWeeklyMinutes = Math.max(
-    ...weeklyDayData.map((d) => Math.max(d.trackedMinutes, d.plannedMinutes)),
-    120
+  const maxWeeklyMinutes = useMemo(
+    () =>
+      Math.max(
+        ...weeklyDayData.map((d) => Math.max(d.trackedMinutes, d.plannedMinutes)),
+        120
+      ),
+    [weeklyDayData]
   );
 
   // Live Goal Performance & Completion Analytics

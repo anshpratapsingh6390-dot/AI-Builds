@@ -68,21 +68,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
   const [deleteTaskId, setDeleteTaskId] = useState<string | null>(null);
 
   // Filter entities for selectedDate
-  const todayTasks = tasks.filter((t) => t.dueDate === selectedDate || t.startDate === selectedDate);
-  const todayBlocks = scheduleBlocks
-    .filter((b) => b.date === selectedDate)
-    .sort((a, b) => a.startTime.localeCompare(b.startTime));
-  
+  const todayTasks = useMemo(
+    () => tasks.filter((t) => t.dueDate === selectedDate || t.startDate === selectedDate),
+    [tasks, selectedDate]
+  );
+  const todayBlocks = useMemo(
+    () =>
+      scheduleBlocks
+        .filter((b) => b.date === selectedDate)
+        .sort((a, b) => a.startTime.localeCompare(b.startTime)),
+    [scheduleBlocks, selectedDate]
+  );
+
   // Scheduled habits for selectedDate
-  const todayHabits = habits.filter((h) => isHabitScheduledOnDate(h, selectedDate));
+  const todayHabits = useMemo(
+    () => habits.filter((h) => isHabitScheduledOnDate(h, selectedDate)),
+    [habits, selectedDate]
+  );
 
   // Today's habit occurrences map
-  const occMap = new Map();
-  occurrences.forEach((occ) => {
-    if (occ.date === selectedDate) {
-      occMap.set(occ.habitId, occ);
-    }
-  });
+  const occMap = useMemo(() => {
+    const map = new Map<string, (typeof occurrences)[number]>();
+    occurrences.forEach((occ) => {
+      if (occ.date === selectedDate) {
+        map.set(occ.habitId, occ);
+      }
+    });
+    return map;
+  }, [occurrences, selectedDate]);
 
   // Today's unified credited working time
   const workingTimeMetrics = useMemo(() => {
@@ -96,28 +109,41 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
   const todayTrackedMinutes = workingTimeMetrics.totalTrackedMinutes;
 
   // Metrics calculations
-  const taskMetrics = calculateTaskCompletionRate(todayTasks);
-  const habitMetrics = calculateHabitCompletionRate(habits, occurrences, selectedDate);
-  const schedMetrics = calculateScheduleAdherence(todayBlocks, timeSessions);
+  const taskMetrics = useMemo(() => calculateTaskCompletionRate(todayTasks), [todayTasks]);
+  const habitMetrics = useMemo(
+    () => calculateHabitCompletionRate(habits, occurrences, selectedDate),
+    [habits, occurrences, selectedDate]
+  );
+  const schedMetrics = useMemo(
+    () => calculateScheduleAdherence(todayBlocks, timeSessions),
+    [todayBlocks, timeSessions]
+  );
 
   // Overall Productivity Score
-  const scoreResult = calculateProductivityScore(
-    taskMetrics.rate,
-    habitMetrics.rate,
-    schedMetrics.adherenceRate,
-    settings.productivityWeights
+  const scoreResult = useMemo(
+    () =>
+      calculateProductivityScore(
+        taskMetrics.rate,
+        habitMetrics.rate,
+        schedMetrics.adherenceRate,
+        settings.productivityWeights
+      ),
+    [taskMetrics.rate, habitMetrics.rate, schedMetrics.adherenceRate, settings.productivityWeights]
   );
 
   // Habit streaks map
-  const habitStreakMap = new Map<string, { current: number; best: number }>();
-  let topStreakHabit: { name: string; streak: number } | undefined;
-  todayHabits.forEach((h) => {
-    const s = calculateHabitStreak(h, occurrences, selectedDate);
-    habitStreakMap.set(h.id, { current: s.currentStreak, best: s.bestStreak });
-    if (!topStreakHabit || s.currentStreak > topStreakHabit.streak) {
-      topStreakHabit = { name: h.name, streak: s.currentStreak };
-    }
-  });
+  const { habitStreakMap, topStreakHabit } = useMemo(() => {
+    const map = new Map<string, { current: number; best: number }>();
+    let top: { name: string; streak: number } | undefined;
+    todayHabits.forEach((h) => {
+      const s = calculateHabitStreak(h, occurrences, selectedDate);
+      map.set(h.id, { current: s.currentStreak, best: s.bestStreak });
+      if (!top || s.currentStreak > top.streak) {
+        top = { name: h.name, streak: s.currentStreak };
+      }
+    });
+    return { habitStreakMap: map, topStreakHabit: top };
+  }, [todayHabits, occurrences, selectedDate]);
 
   // Single source of truth live goal progress calculation
   const goalProgressMap = useMemo(() => {
@@ -152,23 +178,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
   }, [goals, goalProgressMap]);
 
   // Rule-based insights
-  const insights = generateDeterministicInsights({
-    todayTasksCompleted: taskMetrics.completed,
-    todayTasksPlanned: taskMetrics.totalPlanned,
-    todayHabitsCompleted: habitMetrics.completedCount,
-    todayHabitsScheduled: habitMetrics.scheduledCount,
-    todayTrackedMinutes,
-    todayPlannedMinutes: schedMetrics.totalPlannedMinutes,
-    topHabitStreak: topStreakHabit,
-    activeGoals: activeGoals.map((g) => {
-      const prog = goalProgressMap.get(g.id);
-      return {
-        title: g.title,
-        remaining: prog ? prog.remaining : Math.max(0, g.targetValue - g.currentValue),
-        unit: g.unit,
-      };
-    }),
-  });
+  const insights = useMemo(
+    () =>
+      generateDeterministicInsights({
+        todayTasksCompleted: taskMetrics.completed,
+        todayTasksPlanned: taskMetrics.totalPlanned,
+        todayHabitsCompleted: habitMetrics.completedCount,
+        todayHabitsScheduled: habitMetrics.scheduledCount,
+        todayTrackedMinutes,
+        todayPlannedMinutes: schedMetrics.totalPlannedMinutes,
+        topHabitStreak: topStreakHabit,
+        activeGoals: activeGoals.map((g) => {
+          const prog = goalProgressMap.get(g.id);
+          return {
+            title: g.title,
+            remaining: prog ? prog.remaining : Math.max(0, g.targetValue - g.currentValue),
+            unit: g.unit,
+          };
+        }),
+      }),
+    [
+      taskMetrics,
+      habitMetrics,
+      todayTrackedMinutes,
+      schedMetrics.totalPlannedMinutes,
+      topStreakHabit,
+      activeGoals,
+      goalProgressMap,
+    ]
+  );
 
   const parsedDate = parseDate(selectedDate);
   const dayName = parsedDate.toLocaleDateString('en-US', { weekday: 'long' });
