@@ -39,18 +39,36 @@ export function registerServiceWorker() {
     return;
   }
 
-  // In development mode, unregister any stale service workers without reloading the page
+  // In development mode, unregister any stale service workers and clear stale SW caches
+  // without reloading the page so cached pre-fix /@vite/client scripts cannot keep firing.
   if (import.meta.env.DEV) {
     navigator.serviceWorker
       .getRegistrations()
-      .then((registrations) => {
-        for (const reg of registrations) {
-          reg.unregister();
-        }
-      })
+      .then((registrations) => Promise.all(registrations.map((reg) => reg.unregister())))
       .catch(() => {
         // ignore
       });
+
+    if ('caches' in window) {
+      window.caches
+        .keys()
+        .then((keys) =>
+          Promise.all(
+            keys
+              .filter(
+                (key) =>
+                  key === 'app-shell-cache' ||
+                  key === 'images-cache' ||
+                  key.includes('workbox') ||
+                  key.includes('vite-pwa')
+              )
+              .map((key) => window.caches.delete(key))
+          )
+        )
+        .catch(() => {
+          // ignore
+        });
+    }
     return;
   }
 

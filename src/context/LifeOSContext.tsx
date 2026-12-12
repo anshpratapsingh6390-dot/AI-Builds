@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import confetti from 'canvas-confetti';
+import { recordComponentRender, setDiagTimerRunning } from '../diagnostics/phase0Instrumentation';
 import {
   ActiveTimerState,
   Category,
@@ -30,8 +31,96 @@ import {
   prepareGoalReopenPatch,
   reconcileGoalActivityLinks,
 } from '../utils/rules';
+import { reconcileObject, reconcileRecordArray } from '../utils/stateEquality';
 
-interface LifeOSContextType {
+export type QuickAddType = 'task' | 'habit' | 'schedule' | 'goal' | 'time';
+
+type RefreshTableKey =
+  | 'tasks'
+  | 'habits'
+  | 'habitOccurrences'
+  | 'scheduleBlocks'
+  | 'timeSessions'
+  | 'goals'
+  | 'goalMilestones'
+  | 'dailyReviews'
+  | 'weeklyReviews'
+  | 'monthlyReviews'
+  | 'yearlyReviews'
+  | 'categories'
+  | 'settings';
+
+const GOAL_LINKED_TABLES: readonly RefreshTableKey[] = [
+  'tasks',
+  'habitOccurrences',
+  'scheduleBlocks',
+  'timeSessions',
+  'goals',
+  'goalMilestones',
+];
+
+interface QuickAddActionsContextType {
+  setQuickAddOpen: (open: boolean) => void;
+  setQuickAddType: (type: QuickAddType) => void;
+}
+
+interface QuickAddStateContextType extends QuickAddActionsContextType {
+  quickAddOpen: boolean;
+  quickAddType: QuickAddType;
+}
+
+interface LifeOSActionsContextType {
+  setSelectedDate: (date: string) => void;
+  startTimer: (opts: { title: string; category: string; linkedTaskId?: string; linkedHabitId?: string; linkedGoalId?: string; linkedScheduleBlockId?: string }) => void;
+  pauseTimer: () => void;
+  resumeTimer: () => void;
+  stopAndSaveTimer: (notes?: string) => Promise<void>;
+  discardTimer: () => void;
+  recordManualTime: (session: Omit<TimeSession, 'id' | 'createdAt'>) => Promise<void>;
+  updateTimeSession: (id: string, updates: Partial<TimeSession>) => Promise<void>;
+  deleteTimeSession: (id: string) => Promise<void>;
+  addTask: (task: Omit<Task, 'id' | 'createdAt' | 'updatedAt'>) => Promise<string>;
+  updateTask: (id: string, updates: Partial<Task>) => Promise<void>;
+  deleteTask: (id: string) => Promise<void>;
+  toggleTaskStatus: (id: string) => Promise<void>;
+  resetTask: (id: string) => Promise<void>;
+  addHabit: (habit: Omit<Habit, 'id' | 'createdAt' | 'updatedAt'>) => Promise<string>;
+  updateHabit: (id: string, updates: Partial<Habit>) => Promise<void>;
+  deleteHabit: (id: string) => Promise<void>;
+  recordHabitOccurrence: (habitId: string, date: string, status: HabitOccurrenceStatus, qty?: number, duration?: number, notes?: string) => Promise<void>;
+  addScheduleBlock: (block: Omit<ScheduleBlock, 'id' | 'createdAt' | 'updatedAt'>) => Promise<string>;
+  updateScheduleBlock: (id: string, updates: Partial<ScheduleBlock>) => Promise<void>;
+  deleteScheduleBlock: (id: string) => Promise<void>;
+  resetScheduleBlock: (id: string) => Promise<void>;
+  clearScheduleBlocksForDate: (date: string) => Promise<void>;
+  resetScheduleBlocksForDate: (date: string) => Promise<void>;
+  addGoal: (goal: Omit<Goal, 'id' | 'createdAt' | 'updatedAt'>) => Promise<string>;
+  updateGoal: (id: string, updates: Partial<Goal>) => Promise<void>;
+  deleteGoal: (id: string) => Promise<void>;
+  completeGoal: (id: string, notes?: string) => Promise<void>;
+  reopenGoal: (id: string) => Promise<void>;
+  syncGoalsWithActivities: () => Promise<{ updatedGoalsCount: number }>;
+  retryGoal: (originalGoalId: string, options: { newDeadline: string; newTargetValue?: number; newStartDate?: string; newTitle?: string; carryForwardTaskIds?: string[]; carryForwardBlockIds?: string[] }) => Promise<string>;
+  archiveGoal: (id: string) => Promise<void>;
+  addMilestone: (milestone: Omit<GoalMilestone, 'id' | 'createdAt'>) => Promise<string>;
+  toggleMilestone: (id: string) => Promise<void>;
+  deleteMilestone: (id: string) => Promise<void>;
+  saveDailyReview: (review: Omit<DailyReview, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  saveWeeklyReview: (review: Omit<WeeklyReview, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  saveMonthlyReview: (review: Omit<MonthlyReview, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  saveYearlyReview: (review: Omit<YearlyReview, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  updateSettings: (updates: Partial<UserSettings>) => Promise<void>;
+  addCategory: (name: string, color: string, icon?: string) => Promise<void>;
+  refreshAll: () => Promise<void>;
+  toggleTheme: () => Promise<void>;
+  setTheme: (theme: 'light' | 'dark' | 'system') => Promise<void>;
+  setQuickAddOpen: (open: boolean) => void;
+  setQuickAddType: (type: QuickAddType) => void;
+  setSearchQuery: (query: string) => void;
+  dismissGoalCompletionAlert: () => void;
+}
+
+interface LifeOSContextType extends LifeOSActionsContextType {
   tasks: Task[];
   habits: Habit[];
   occurrences: HabitOccurrence[];
@@ -109,11 +198,9 @@ interface LifeOSContextType {
   toggleTheme: () => Promise<void>;
   setTheme: (theme: 'light' | 'dark' | 'system') => Promise<void>;
 
-  // Quick Add Modal Global Control
-  quickAddOpen: boolean;
+  // Quick Add Modal Global Control (open/type live in QuickAddStateContext to avoid app-wide re-renders)
   setQuickAddOpen: (open: boolean) => void;
-  quickAddType: 'task' | 'habit' | 'schedule' | 'goal' | 'time';
-  setQuickAddType: (type: 'task' | 'habit' | 'schedule' | 'goal' | 'time') => void;
+  setQuickAddType: (type: QuickAddType) => void;
 
   // Global search query
   searchQuery: string;
@@ -133,7 +220,32 @@ interface LifeOSContextType {
 }
 
 const LifeOSContext = createContext<LifeOSContextType | null>(null);
+const LifeOSActionsContext = createContext<LifeOSActionsContextType | null>(null);
+const QuickAddActionsContext = createContext<QuickAddActionsContextType | null>(null);
+const QuickAddStateContext = createContext<QuickAddStateContextType | null>(null);
 const TimerTickContext = createContext<number>(0);
+
+const QuickAddProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickAddType, setQuickAddType] = useState<QuickAddType>('task');
+
+  const actionsValue = useMemo<QuickAddActionsContextType>(
+    () => ({ setQuickAddOpen, setQuickAddType }),
+    []
+  );
+  const stateValue = useMemo<QuickAddStateContextType>(
+    () => ({ quickAddOpen, quickAddType, setQuickAddOpen, setQuickAddType }),
+    [quickAddOpen, quickAddType]
+  );
+
+  return (
+    <QuickAddActionsContext.Provider value={actionsValue}>
+      <QuickAddStateContext.Provider value={stateValue}>
+        {children}
+      </QuickAddStateContext.Provider>
+    </QuickAddActionsContext.Provider>
+  );
+};
 
 function triggerSubtleConfetti(opts: { particleCount: number; spread: number; origin: { y: number } }) {
   if (typeof window === 'undefined') return;
@@ -178,10 +290,20 @@ const TimerTickProvider: React.FC<{ activeTimer: ActiveTimerState | null; childr
     return () => clearInterval(interval);
   }, [activeTimer]);
 
+  useEffect(() => {
+    setDiagTimerRunning(Boolean(activeTimer && activeTimer.isRunning && !activeTimer.isPaused));
+    return () => setDiagTimerRunning(false);
+  }, [activeTimer]);
+
   return <TimerTickContext.Provider value={timerElapsedSeconds}>{children}</TimerTickContext.Provider>;
 };
 
-export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  recordComponentRender('LifeOSProvider:fn', 'update', 0);
+  const quickAddActions = useContext(QuickAddActionsContext);
+  const setQuickAddOpen = quickAddActions!.setQuickAddOpen;
+  const setQuickAddType = quickAddActions!.setQuickAddType;
+
   const [tasks, setTasks] = useState<Task[]>([]);
   const [habits, setHabits] = useState<Habit[]>([]);
   const [occurrences, setOccurrences] = useState<HabitOccurrence[]>([]);
@@ -200,10 +322,6 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [selectedDate, setSelectedDate] = useState<string>(getTodayDateString());
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Quick Add State
-  const [quickAddOpen, setQuickAddOpen] = useState(false);
-  const [quickAddType, setQuickAddType] = useState<'task' | 'habit' | 'schedule' | 'goal' | 'time'>('task');
-
   // Active Timer state
   const [activeTimer, setActiveTimer] = useState<ActiveTimerState | null>(null);
 
@@ -214,12 +332,15 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setRecentGoalCompletionAlert(null);
   }, []);
 
-  // Sync guards for Dexie reactive hooks, coalesced refreshes & auto-completion persistence
+  // Sync guards for Dexie reactive hooks, coalesced selective refreshes & auto-completion persistence
   const internalMutationDepthRef = useRef(0);
   const isReconcilingRef = useRef(false);
   const externalRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingExternalTablesRef = useRef<Set<RefreshTableKey>>(new Set());
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
   const refreshQueuedRef = useRef(false);
+  const pendingAllTablesRef = useRef(false);
+  const pendingTablesRef = useRef<Set<RefreshTableKey>>(new Set());
 
   const runInternalMutation = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
     internalMutationDepthRef.current += 1;
@@ -230,170 +351,204 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, []);
 
-  // Load database state (coalesces overlapping calls so rapid clicks never pile up duplicate reads)
-  const refreshAll = useCallback(async () => {
+  // Load database state: coalesces overlapping calls into 1 in-flight + at most 1 trailing run,
+  // reads only affected tables when scoped, and preserves array/object identity when unchanged.
+  const refreshTables = useCallback(async (tables?: readonly RefreshTableKey[]) => {
+    if (!tables || tables.length === 0) {
+      pendingAllTablesRef.current = true;
+      pendingTablesRef.current.clear();
+    } else if (!pendingAllTablesRef.current) {
+      for (const tbl of tables) {
+        pendingTablesRef.current.add(tbl);
+      }
+    }
+
     if (refreshInFlightRef.current) {
       refreshQueuedRef.current = true;
       await refreshInFlightRef.current;
       return;
     }
 
-    const executeRefresh = async () => {
-    try {
-      const [
-        t,
-        h,
-        occ,
-        sched,
-        sessions,
-        g,
-        m,
-        dRev,
-        wRev,
-        mRev,
-        yRev,
-        cats,
-        sets,
-      ] = await Promise.all([
-        db.tasks.toArray(),
-        db.habits.toArray(),
-        db.habitOccurrences.toArray(),
-        db.scheduleBlocks.toArray(),
-        db.timeSessions.toArray(),
-        db.goals.toArray(),
-        db.goalMilestones.toArray(),
-        db.dailyReviews.toArray(),
-        db.weeklyReviews.toArray(),
-        db.monthlyReviews.toArray(),
-        db.yearlyReviews.toArray(),
-        db.categories.toArray(),
-        db.settings.toArray(),
-      ]);
+    const executeRefresh = async (scope: Set<RefreshTableKey> | 'all') => {
+      try {
+        const readAll = scope === 'all';
+        const needsGoalReconcile =
+          readAll || GOAL_LINKED_TABLES.some((tbl) => scope.has(tbl));
+        const shouldRead = (tbl: RefreshTableKey) =>
+          readAll || scope.has(tbl) || (needsGoalReconcile && GOAL_LINKED_TABLES.includes(tbl));
 
-      // Persist automatic goal completions & automatic reversions idempotently
-      // (never turns failed/paused/archived goals into completed, never reverts manual completions)
-      let goalsSnapshot = g;
-      let newlyAutoCompletedAlert: LifeOSContextType['recentGoalCompletionAlert'] = null;
-      const autoRevertedIds = new Set<string>();
+        const [
+          t,
+          h,
+          occ,
+          sched,
+          sessions,
+          g,
+          m,
+          dRev,
+          wRev,
+          mRev,
+          yRev,
+          cats,
+          sets,
+        ] = await Promise.all([
+          shouldRead('tasks') ? db.tasks.toArray() : Promise.resolve(null),
+          shouldRead('habits') ? db.habits.toArray() : Promise.resolve(null),
+          shouldRead('habitOccurrences') ? db.habitOccurrences.toArray() : Promise.resolve(null),
+          shouldRead('scheduleBlocks') ? db.scheduleBlocks.toArray() : Promise.resolve(null),
+          shouldRead('timeSessions') ? db.timeSessions.toArray() : Promise.resolve(null),
+          shouldRead('goals') ? db.goals.toArray() : Promise.resolve(null),
+          shouldRead('goalMilestones') ? db.goalMilestones.toArray() : Promise.resolve(null),
+          shouldRead('dailyReviews') ? db.dailyReviews.toArray() : Promise.resolve(null),
+          shouldRead('weeklyReviews') ? db.weeklyReviews.toArray() : Promise.resolve(null),
+          shouldRead('monthlyReviews') ? db.monthlyReviews.toArray() : Promise.resolve(null),
+          shouldRead('yearlyReviews') ? db.yearlyReviews.toArray() : Promise.resolve(null),
+          shouldRead('categories') ? db.categories.toArray() : Promise.resolve(null),
+          shouldRead('settings') ? db.settings.toArray() : Promise.resolve(null),
+        ]);
 
-      if (!isReconcilingRef.current && g.length > 0) {
-        isReconcilingRef.current = true;
-        try {
-          const todayStr = getTodayDateString();
-          const nowIso = new Date().toISOString();
-          const updatedGoals = [...g];
-          let changed = false;
+        // Persist automatic goal completions & automatic reversions idempotently
+        // (never turns failed/paused/archived goals into completed, never reverts manual completions)
+        let goalsSnapshot = g;
+        let newlyAutoCompletedAlert: LifeOSContextType['recentGoalCompletionAlert'] = null;
+        const autoRevertedIds = new Set<string>();
 
-          for (let i = 0; i < updatedGoals.length; i++) {
-            const goal = updatedGoals[i];
-            if (goal.isArchived || goal.status === 'archived') {
-              continue;
-            }
+        if (
+          needsGoalReconcile &&
+          !isReconcilingRef.current &&
+          g &&
+          g.length > 0 &&
+          t &&
+          occ &&
+          sched &&
+          sessions &&
+          m
+        ) {
+          isReconcilingRef.current = true;
+          try {
+            const todayStr = getTodayDateString();
+            const nowIso = new Date().toISOString();
+            const updatedGoals = [...g];
+            let changed = false;
 
-            // If automatically completed earlier, verify it still meets target; revert cleanly if reopened/edited downward
-            if (goal.status === 'completed') {
-              const isManual = goal.completedByAction === true || goal.completionType === 'manual';
-              if (isManual) continue;
+            for (let i = 0; i < updatedGoals.length; i++) {
+              const goal = updatedGoals[i];
+              if (goal.isArchived || goal.status === 'archived') {
+                continue;
+              }
+
+              // If automatically completed earlier, verify it still meets target; revert cleanly if reopened/edited downward
+              if (goal.status === 'completed') {
+                const isManual = goal.completedByAction === true || goal.completionType === 'manual';
+                if (isManual) continue;
+
+                const prog = calculateGoalProgress(goal, sessions, t, occ, m, sched, todayStr);
+                if (!prog.targetAchieved) {
+                  const revertPatch: Partial<Goal> = {
+                    ...prepareGoalReopenPatch(goal, todayStr, nowIso),
+                    lastSyncedAt: nowIso,
+                  };
+                  await runInternalMutation(() => db.goals.update(goal.id, revertPatch));
+                  updatedGoals[i] = { ...goal, ...revertPatch };
+                  autoRevertedIds.add(goal.id);
+                  changed = true;
+                }
+                continue;
+              }
+
+              if (goal.status === 'failed' || goal.status === 'paused') {
+                continue;
+              }
 
               const prog = calculateGoalProgress(goal, sessions, t, occ, m, sched, todayStr);
-              if (!prog.targetAchieved) {
-                const revertPatch: Partial<Goal> = {
-                  ...prepareGoalReopenPatch(goal, todayStr, nowIso),
+              if (prog.targetAchieved && prog.status === 'completed') {
+                const patch: Partial<Goal> = {
+                  ...prepareGoalCompletionPatch(goal, prog, 'automatic', nowIso),
+                  currentValue: prog.currentValue,
                   lastSyncedAt: nowIso,
                 };
-                await runInternalMutation(() => db.goals.update(goal.id, revertPatch));
-                updatedGoals[i] = { ...goal, ...revertPatch };
-                autoRevertedIds.add(goal.id);
+                await runInternalMutation(() => db.goals.update(goal.id, patch));
+                updatedGoals[i] = { ...goal, ...patch };
+                newlyAutoCompletedAlert = {
+                  goalId: goal.id,
+                  goalTitle: goal.title,
+                  completionType: 'automatic',
+                  currentValue: prog.currentValue,
+                  targetValue: prog.targetValue,
+                  unit: goal.unit,
+                  completedAt: nowIso,
+                };
+                changed = true;
+              } else if (
+                goal.progressMethod !== 'manual' &&
+                Math.abs((goal.currentValue ?? 0) - prog.currentValue) > 0.001
+              ) {
+                const syncPatch: Partial<Goal> = {
+                  currentValue: prog.currentValue,
+                  lastSyncedAt: nowIso,
+                };
+                await runInternalMutation(() => db.goals.update(goal.id, syncPatch));
+                updatedGoals[i] = { ...goal, ...syncPatch };
                 changed = true;
               }
-              continue;
             }
 
-            if (goal.status === 'failed' || goal.status === 'paused') {
-              continue;
+            if (changed) {
+              goalsSnapshot = updatedGoals;
             }
-
-            const prog = calculateGoalProgress(goal, sessions, t, occ, m, sched, todayStr);
-            if (prog.targetAchieved && prog.status === 'completed') {
-              const patch: Partial<Goal> = {
-                ...prepareGoalCompletionPatch(goal, prog, 'automatic', nowIso),
-                currentValue: prog.currentValue,
-                lastSyncedAt: nowIso,
-              };
-              await runInternalMutation(() => db.goals.update(goal.id, patch));
-              updatedGoals[i] = { ...goal, ...patch };
-              newlyAutoCompletedAlert = {
-                goalId: goal.id,
-                goalTitle: goal.title,
-                completionType: 'automatic',
-                currentValue: prog.currentValue,
-                targetValue: prog.targetValue,
-                unit: goal.unit,
-                completedAt: nowIso,
-              };
-              changed = true;
-            } else if (
-              goal.progressMethod !== 'manual' &&
-              Math.abs((goal.currentValue ?? 0) - prog.currentValue) > 0.001
-            ) {
-              const syncPatch: Partial<Goal> = {
-                currentValue: prog.currentValue,
-                lastSyncedAt: nowIso,
-              };
-              await runInternalMutation(() => db.goals.update(goal.id, syncPatch));
-              updatedGoals[i] = { ...goal, ...syncPatch };
-              changed = true;
-            }
+          } finally {
+            isReconcilingRef.current = false;
           }
-
-          if (changed) {
-            goalsSnapshot = updatedGoals;
-          }
-        } finally {
-          isReconcilingRef.current = false;
         }
+
+        if (newlyAutoCompletedAlert) {
+          setRecentGoalCompletionAlert(newlyAutoCompletedAlert);
+          triggerSubtleConfetti({ particleCount: 45, spread: 65, origin: { y: 0.7 } });
+        } else if (autoRevertedIds.size > 0) {
+          setRecentGoalCompletionAlert((prev) =>
+            prev && autoRevertedIds.has(prev.goalId) ? null : prev
+          );
+        }
+
+        // Preserve array/object identity for every table whose rows are unchanged
+        if (t !== null) setTasks((prev) => reconcileRecordArray(prev, t));
+        if (h !== null) setHabits((prev) => reconcileRecordArray(prev, h));
+        if (occ !== null) setOccurrences((prev) => reconcileRecordArray(prev, occ));
+        if (sched !== null) setScheduleBlocks((prev) => reconcileRecordArray(prev, sched));
+        if (sessions !== null) setTimeSessions((prev) => reconcileRecordArray(prev, sessions));
+        if (goalsSnapshot !== null) setGoals((prev) => reconcileRecordArray(prev, goalsSnapshot!));
+        if (m !== null) setMilestones((prev) => reconcileRecordArray(prev, m));
+        if (dRev !== null) setDailyReviews((prev) => reconcileRecordArray(prev, dRev));
+        if (wRev !== null) setWeeklyReviews((prev) => reconcileRecordArray(prev, wRev));
+        if (mRev !== null) setMonthlyReviews((prev) => reconcileRecordArray(prev, mRev));
+        if (yRev !== null) setYearlyReviews((prev) => reconcileRecordArray(prev, yRev));
+        if (cats !== null) setCategories((prev) => reconcileRecordArray(prev, cats));
+
+        if (sets !== null) {
+          const userSet = sets[0] || DEFAULT_SETTINGS;
+          setSettings((prev) => reconcileObject(prev, userSet));
+          if (userSet.activeTimerState) {
+            const nextTimer = userSet.activeTimerState;
+            setActiveTimer((prev) => reconcileObject(prev, nextTimer));
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load database records:', err);
+      } finally {
+        setLoading(false);
       }
-
-      if (newlyAutoCompletedAlert) {
-        setRecentGoalCompletionAlert(newlyAutoCompletedAlert);
-        triggerSubtleConfetti({ particleCount: 45, spread: 65, origin: { y: 0.7 } });
-      } else if (autoRevertedIds.size > 0) {
-        setRecentGoalCompletionAlert((prev) =>
-          prev && autoRevertedIds.has(prev.goalId) ? null : prev
-        );
-      }
-
-      setTasks(t);
-      setHabits(h);
-      setOccurrences(occ);
-      setScheduleBlocks(sched);
-      setTimeSessions(sessions);
-      setGoals(goalsSnapshot);
-      setMilestones(m);
-      setDailyReviews(dRev);
-      setWeeklyReviews(wRev);
-      setMonthlyReviews(mRev);
-      setYearlyReviews(yRev);
-      setCategories(cats);
-
-      const userSet = sets[0] || DEFAULT_SETTINGS;
-      setSettings(userSet);
-
-      if (userSet.activeTimerState) {
-        setActiveTimer(userSet.activeTimerState);
-      }
-    } catch (err) {
-      console.error('Failed to load database records:', err);
-    } finally {
-      setLoading(false);
-    }
     };
 
     const runLoop = async () => {
       do {
         refreshQueuedRef.current = false;
-        await executeRefresh();
-      } while (refreshQueuedRef.current);
+        const scope: Set<RefreshTableKey> | 'all' = pendingAllTablesRef.current
+          ? 'all'
+          : new Set(pendingTablesRef.current);
+        pendingAllTablesRef.current = false;
+        pendingTablesRef.current.clear();
+        await executeRefresh(scope);
+      } while (refreshQueuedRef.current || pendingAllTablesRef.current || pendingTablesRef.current.size > 0);
     };
 
     const promise = runLoop().finally(() => {
@@ -403,40 +558,54 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     await promise;
   }, [runInternalMutation]);
 
+  const refreshAll = useCallback(() => refreshTables(), [refreshTables]);
+
   // Initialize DB on boot & subscribe to external IndexedDB mutations without polling
   useEffect(() => {
     let mounted = true;
     initializeDatabase().then(() => {
-      if (mounted) refreshAll();
+      if (mounted) refreshTables();
     });
 
-    const scheduleExternalRefresh = () => {
+    const scheduleExternalRefresh = (tableKey: RefreshTableKey) => {
       if (internalMutationDepthRef.current > 0 || isReconcilingRef.current) return;
+      pendingExternalTablesRef.current.add(tableKey);
       if (externalRefreshTimerRef.current) {
         clearTimeout(externalRefreshTimerRef.current);
       }
       externalRefreshTimerRef.current = setTimeout(() => {
-        if (mounted) refreshAll();
+        const touched = Array.from(pendingExternalTablesRef.current);
+        pendingExternalTablesRef.current.clear();
+        if (mounted && touched.length > 0) {
+          refreshTables(touched);
+        }
       }, 80);
     };
 
-    const watchedTables = [
-      db.scheduleBlocks,
-      db.tasks,
-      db.timeSessions,
-      db.goals,
-      db.habitOccurrences,
-      db.goalMilestones,
+    const watchedTables: Array<{
+      key: RefreshTableKey;
+      table:
+        | typeof db.scheduleBlocks
+        | typeof db.tasks
+        | typeof db.timeSessions
+        | typeof db.goals
+        | typeof db.habitOccurrences
+        | typeof db.goalMilestones;
+    }> = [
+      { key: 'scheduleBlocks', table: db.scheduleBlocks },
+      { key: 'tasks', table: db.tasks },
+      { key: 'timeSessions', table: db.timeSessions },
+      { key: 'goals', table: db.goals },
+      { key: 'habitOccurrences', table: db.habitOccurrences },
+      { key: 'goalMilestones', table: db.goalMilestones },
     ];
 
-    const onCreate = () => scheduleExternalRefresh();
-    const onUpdate = () => scheduleExternalRefresh();
-    const onDelete = () => scheduleExternalRefresh();
-
-    watchedTables.forEach((tbl) => {
-      tbl.hook('creating', onCreate);
-      tbl.hook('updating', onUpdate);
-      tbl.hook('deleting', onDelete);
+    const subscriptions = watchedTables.map(({ key, table }) => {
+      const handler = () => scheduleExternalRefresh(key);
+      table.hook('creating', handler);
+      table.hook('updating', handler);
+      table.hook('deleting', handler);
+      return { table, handler };
     });
 
     return () => {
@@ -444,13 +613,13 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (externalRefreshTimerRef.current) {
         clearTimeout(externalRefreshTimerRef.current);
       }
-      watchedTables.forEach((tbl) => {
-        tbl.hook('creating').unsubscribe(onCreate);
-        tbl.hook('updating').unsubscribe(onUpdate);
-        tbl.hook('deleting').unsubscribe(onDelete);
+      subscriptions.forEach(({ table, handler }) => {
+        table.hook('creating').unsubscribe(handler);
+        table.hook('updating').unsubscribe(handler);
+        table.hook('deleting').unsubscribe(handler);
       });
     };
-  }, [refreshAll]);
+  }, [refreshTables]);
 
   // Timer ticking is isolated inside TimerTickProvider so LifeOSProvider never re-renders every second.
 
@@ -1806,49 +1975,51 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const archiveGoal = useCallback(async (id: string) => {
     const now = new Date().toISOString();
-    await db.goals.update(id, {
-      status: 'archived',
-      isArchived: true,
-      updatedAt: now,
-    });
-    await refreshAll();
-  }, [refreshAll]);
+    await runInternalMutation(() =>
+      db.goals.update(id, {
+        status: 'archived',
+        isArchived: true,
+        updatedAt: now,
+      })
+    );
+    await refreshTables(['goals']);
+  }, [refreshTables, runInternalMutation]);
 
   const addMilestone = useCallback(async (milestoneData: Omit<GoalMilestone, 'id' | 'createdAt'>) => {
     const id = `milestone-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
-    await db.goalMilestones.put({
-      ...milestoneData,
-      id,
-      createdAt: new Date().toISOString(),
-    });
-    await refreshAll();
+    await runInternalMutation(() =>
+      db.goalMilestones.put({
+        ...milestoneData,
+        id,
+        createdAt: new Date().toISOString(),
+      })
+    );
+    await refreshTables(['goalMilestones', 'goals']);
     return id;
-  }, [refreshAll]);
+  }, [refreshTables, runInternalMutation]);
 
   const toggleMilestone = useCallback(async (id: string) => {
     const m = await db.goalMilestones.get(id);
     if (!m) return;
     const now = new Date().toISOString();
-    await db.goalMilestones.update(id, {
-      isCompleted: !m.isCompleted,
-      completedAt: !m.isCompleted ? now : undefined,
-    });
+    await runInternalMutation(() =>
+      db.goalMilestones.update(id, {
+        isCompleted: !m.isCompleted,
+        completedAt: !m.isCompleted ? now : undefined,
+      })
+    );
     if (!m.isCompleted) {
-      try {
-        confetti({ particleCount: 50, spread: 70, origin: { y: 0.6 } });
-      } catch {
-        // ignore
-      }
+      triggerSubtleConfetti({ particleCount: 50, spread: 70, origin: { y: 0.6 } });
     }
-    await refreshAll();
-  }, [refreshAll]);
+    await refreshTables(['goalMilestones', 'goals']);
+  }, [refreshTables, runInternalMutation]);
 
   const deleteMilestone = useCallback(async (id: string) => {
-    await db.goalMilestones.delete(id);
-    await refreshAll();
-  }, [refreshAll]);
+    await runInternalMutation(() => db.goalMilestones.delete(id));
+    await refreshTables(['goalMilestones', 'goals']);
+  }, [refreshTables, runInternalMutation]);
 
-  // Review Mutations
+  // Review Mutations (scoped to single review table — skips reading unrelated tables & goal reconciliation)
   const saveDailyReview = useCallback(async (reviewData: Omit<DailyReview, 'id' | 'createdAt' | 'updatedAt'>) => {
     const now = new Date().toISOString();
     const existing = await db.dailyReviews.where('date').equals(reviewData.date).first();
@@ -1862,8 +2033,8 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updatedAt: now,
       });
     }
-    await refreshAll();
-  }, [refreshAll]);
+    await refreshTables(['dailyReviews']);
+  }, [refreshTables]);
 
   const saveWeeklyReview = useCallback(async (reviewData: Omit<WeeklyReview, 'id' | 'createdAt' | 'updatedAt'>) => {
     const now = new Date().toISOString();
@@ -1878,8 +2049,8 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updatedAt: now,
       });
     }
-    await refreshAll();
-  }, [refreshAll]);
+    await refreshTables(['weeklyReviews']);
+  }, [refreshTables]);
 
   const saveMonthlyReview = useCallback(async (reviewData: Omit<MonthlyReview, 'id' | 'createdAt' | 'updatedAt'>) => {
     const now = new Date().toISOString();
@@ -1894,8 +2065,8 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updatedAt: now,
       });
     }
-    await refreshAll();
-  }, [refreshAll]);
+    await refreshTables(['monthlyReviews']);
+  }, [refreshTables]);
 
   const saveYearlyReview = useCallback(async (reviewData: Omit<YearlyReview, 'id' | 'createdAt' | 'updatedAt'>) => {
     const now = new Date().toISOString();
@@ -1910,8 +2081,8 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updatedAt: now,
       });
     }
-    await refreshAll();
-  }, [refreshAll]);
+    await refreshTables(['yearlyReviews']);
+  }, [refreshTables]);
 
   // Settings & Category
   const updateSettings = useCallback(async (updates: Partial<UserSettings>) => {
@@ -1919,14 +2090,14 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const current = (await db.settings.get('current_user_settings')) || DEFAULT_SETTINGS;
     const merged = { ...current, ...updates };
     await db.settings.put(merged);
-    setSettings(merged);
+    setSettings((prev) => reconcileObject(prev, merged));
   }, []);
 
   const addCategory = useCallback(async (name: string, color: string, icon = 'tag') => {
     const id = `cat-${Date.now()}`;
     await db.categories.put({ id, name, color, icon, isDefault: false });
-    await refreshAll();
-  }, [refreshAll]);
+    await refreshTables(['categories']);
+  }, [refreshTables]);
 
   // Theme Effect: sync HTML root class and data-theme with user settings
   useEffect(() => {
@@ -1978,25 +2149,9 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     await updateSettings({ theme: nextTheme });
   }, [updateSettings]);
 
-  const value = useMemo(
+  const actionsValue = useMemo<LifeOSActionsContextType>(
     () => ({
-      tasks,
-      habits,
-      occurrences,
-      scheduleBlocks,
-      timeSessions,
-      goals,
-      milestones,
-      dailyReviews,
-      weeklyReviews,
-      monthlyReviews,
-      yearlyReviews,
-      categories,
-      settings,
-      loading,
-      selectedDate,
       setSelectedDate,
-      activeTimer,
       startTimer,
       pauseTimer,
       resumeTimer,
@@ -2038,34 +2193,14 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       updateSettings,
       addCategory,
       refreshAll,
-      quickAddOpen,
       setQuickAddOpen,
-      quickAddType,
       setQuickAddType,
-      searchQuery,
       setSearchQuery,
       toggleTheme,
       setTheme,
-      recentGoalCompletionAlert,
       dismissGoalCompletionAlert,
     }),
     [
-      tasks,
-      habits,
-      occurrences,
-      scheduleBlocks,
-      timeSessions,
-      goals,
-      milestones,
-      dailyReviews,
-      weeklyReviews,
-      monthlyReviews,
-      yearlyReviews,
-      categories,
-      settings,
-      loading,
-      selectedDate,
-      activeTimer,
       startTimer,
       pauseTimer,
       resumeTimer,
@@ -2107,27 +2242,102 @@ export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       updateSettings,
       addCategory,
       refreshAll,
-      quickAddOpen,
-      quickAddType,
-      searchQuery,
+      setQuickAddOpen,
+      setQuickAddType,
       toggleTheme,
       setTheme,
-      recentGoalCompletionAlert,
       dismissGoalCompletionAlert,
     ]
   );
 
+  const value = useMemo<LifeOSContextType>(
+    () => ({
+      ...actionsValue,
+      tasks,
+      habits,
+      occurrences,
+      scheduleBlocks,
+      timeSessions,
+      goals,
+      milestones,
+      dailyReviews,
+      weeklyReviews,
+      monthlyReviews,
+      yearlyReviews,
+      categories,
+      settings,
+      loading,
+      selectedDate,
+      activeTimer,
+      searchQuery,
+      recentGoalCompletionAlert,
+    }),
+    [
+      actionsValue,
+      tasks,
+      habits,
+      occurrences,
+      scheduleBlocks,
+      timeSessions,
+      goals,
+      milestones,
+      dailyReviews,
+      weeklyReviews,
+      monthlyReviews,
+      yearlyReviews,
+      categories,
+      settings,
+      loading,
+      selectedDate,
+      activeTimer,
+      searchQuery,
+      recentGoalCompletionAlert,
+    ]
+  );
+
   return (
-    <LifeOSContext.Provider value={value}>
-      <TimerTickProvider activeTimer={activeTimer}>{children}</TimerTickProvider>
-    </LifeOSContext.Provider>
+    <LifeOSActionsContext.Provider value={actionsValue}>
+      <LifeOSContext.Provider value={value}>
+        <TimerTickProvider activeTimer={activeTimer}>{children}</TimerTickProvider>
+      </LifeOSContext.Provider>
+    </LifeOSActionsContext.Provider>
   );
 };
+
+export const LifeOSProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <QuickAddProvider>
+    <LifeOSProviderInner>{children}</LifeOSProviderInner>
+  </QuickAddProvider>
+);
 
 export function useLifeOS() {
   const context = useContext(LifeOSContext);
   if (!context) {
     throw new Error('useLifeOS must be used within a LifeOSProvider');
+  }
+  return context;
+}
+
+export function useLifeOSActions() {
+  const context = useContext(LifeOSActionsContext);
+  if (!context) {
+    throw new Error('useLifeOSActions must be used within a LifeOSProvider');
+  }
+  return context;
+}
+
+export function useQuickAddState() {
+  const context = useContext(QuickAddStateContext);
+  if (!context) {
+    throw new Error('useQuickAddState must be used within a LifeOSProvider');
+  }
+  return context;
+}
+
+export function useQuickAddActions() {
+  const context = useContext(QuickAddActionsContext);
+  if (!context) {
+    throw new Error('useQuickAddActions must be used within a LifeOSProvider');
   }
   return context;
 }

@@ -39,7 +39,7 @@ import { GoalRetryModal } from '../components/GoalRetryModal';
 
 type GoalStatusFilter = 'all' | 'active' | 'upcoming' | 'completed' | 'failed' | 'archived';
 
-export const GoalsView: React.FC = () => {
+export const GoalsView: React.FC = React.memo(() => {
   const {
     goals,
     tasks,
@@ -88,76 +88,93 @@ export const GoalsView: React.FC = () => {
   const completeConfirmGoal = useMemo(() => goals.find((g) => g.id === completeConfirmGoalId) || null, [goals, completeConfirmGoalId]);
   const reopenConfirmGoal = useMemo(() => goals.find((g) => g.id === reopenConfirmGoalId) || null, [goals, reopenConfirmGoalId]);
 
-  // Calculate live progress & intelligent deadline status for every goal
+  // Calculate live progress & intelligent deadline status for every goal (memoized)
   const todayStr = getTodayDateString();
-  const goalProgressMap = new Map<
-    string,
-    ReturnType<typeof calculateGoalProgress>
-  >();
+  const {
+    goalProgressMap,
+    totalCount,
+    activeCount,
+    completedCount,
+    failedCount,
+    upcomingCount,
+    archivedCount,
+    avgCompletionRate,
+  } = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof calculateGoalProgress>>();
+    let active = 0;
+    let completed = 0;
+    let failed = 0;
+    let upcoming = 0;
+    let archived = 0;
+    let nonArchivedCount = 0;
+    let nonArchivedPctSum = 0;
 
-  goals.forEach((g) => {
-    const prog = calculateGoalProgress(
-      g,
-      timeSessions,
-      tasks,
-      occurrences,
-      milestones,
-      scheduleBlocks,
-      todayStr
-    );
-    goalProgressMap.set(g.id, prog);
-  });
+    for (const g of goals) {
+      const prog = calculateGoalProgress(
+        g,
+        timeSessions,
+        tasks,
+        occurrences,
+        milestones,
+        scheduleBlocks,
+        todayStr
+      );
+      map.set(g.id, prog);
+      if (prog.status === 'active') active++;
+      else if (prog.status === 'completed') completed++;
+      else if (prog.status === 'failed') failed++;
+      else if (prog.status === 'upcoming') upcoming++;
+      else if (prog.status === 'archived') archived++;
 
-  // Summary counts
-  const totalCount = goals.length;
-  const activeCount = goals.filter((g) => goalProgressMap.get(g.id)?.status === 'active').length;
-  const completedCount = goals.filter((g) => goalProgressMap.get(g.id)?.status === 'completed').length;
-  const failedCount = goals.filter((g) => goalProgressMap.get(g.id)?.status === 'failed').length;
-  const upcomingCount = goals.filter((g) => goalProgressMap.get(g.id)?.status === 'upcoming').length;
-  const archivedCount = goals.filter((g) => goalProgressMap.get(g.id)?.status === 'archived').length;
-
-  // Average completion rate across non-archived goals
-  const nonArchivedGoals = goals.filter((g) => goalProgressMap.get(g.id)?.status !== 'archived');
-  const avgCompletionRate = nonArchivedGoals.length > 0
-    ? Math.round(
-        nonArchivedGoals.reduce((sum, g) => sum + (goalProgressMap.get(g.id)?.percentage || 0), 0) /
-          nonArchivedGoals.length
-      )
-    : 0;
-
-  // Filtered goals
-  const filteredGoals = goals.filter((g) => {
-    const prog = goalProgressMap.get(g.id);
-    const evalStatus = prog?.status || 'active';
-
-    // Status Filter
-    if (statusFilter !== 'all') {
-      if (statusFilter === 'archived') {
-        if (evalStatus !== 'archived' && !g.isArchived) return false;
-      } else {
-        if (g.isArchived) return false;
-        if (evalStatus !== statusFilter) return false;
+      if (prog.status !== 'archived') {
+        nonArchivedCount++;
+        nonArchivedPctSum += prog.percentage || 0;
       }
-    } else {
-      // By default, hide archived goals unless 'archived' filter is chosen
-      if (g.isArchived || evalStatus === 'archived') return false;
     }
 
-    // Horizon Filter
-    if (activeHorizon !== 'all' && g.horizon !== activeHorizon) {
-      return false;
-    }
+    return {
+      goalProgressMap: map,
+      totalCount: goals.length,
+      activeCount: active,
+      completedCount: completed,
+      failedCount: failed,
+      upcomingCount: upcoming,
+      archivedCount: archived,
+      avgCompletionRate: nonArchivedCount > 0 ? Math.round(nonArchivedPctSum / nonArchivedCount) : 0,
+    };
+  }, [goals, timeSessions, tasks, occurrences, milestones, scheduleBlocks, todayStr]);
 
-    // Search Query Filter
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
-      const matchTitle = g.title.toLowerCase().includes(q);
-      const matchCategory = g.category.toLowerCase().includes(q);
-      if (!matchTitle && !matchCategory) return false;
-    }
+  // Filtered goals (memoized)
+  const filteredGoals = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    return goals.filter((g) => {
+      const prog = goalProgressMap.get(g.id);
+      const evalStatus = prog?.status || 'active';
 
-    return true;
-  });
+      if (statusFilter !== 'all') {
+        if (statusFilter === 'archived') {
+          if (evalStatus !== 'archived' && !g.isArchived) return false;
+        } else {
+          if (g.isArchived) return false;
+          if (evalStatus !== statusFilter) return false;
+        }
+      } else {
+        if (g.isArchived || evalStatus === 'archived') return false;
+      }
+
+      if (activeHorizon !== 'all' && g.horizon !== activeHorizon) {
+        return false;
+      }
+
+      if (q) {
+        const matchTitle = g.title.toLowerCase().includes(q);
+        const matchCategory = g.category.toLowerCase().includes(q);
+        if (!matchTitle && !matchCategory) return false;
+      }
+
+      return true;
+    });
+  }, [goals, goalProgressMap, statusFilter, activeHorizon, searchQuery]);
 
   const handleAddMilestone = async (goalId: string) => {
     if (!newMilestoneTitle.trim()) return;
@@ -1303,4 +1320,4 @@ export const GoalsView: React.FC = () => {
       />
     </div>
   );
-};
+});

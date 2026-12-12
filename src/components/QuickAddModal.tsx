@@ -9,7 +9,7 @@ import {
   AlertTriangle,
   Tag,
 } from 'lucide-react';
-import { useLifeOS } from '../context/LifeOSContext';
+import { useLifeOS, useQuickAddState } from '../context/LifeOSContext';
 import {
   GoalHorizon,
   GoalProgressMethod,
@@ -34,12 +34,20 @@ import {
   isProductiveCategoryDefault,
 } from '../utils/rules';
 
-export const QuickAddModal: React.FC = () => {
+export const QuickAddModal: React.FC = React.memo(function QuickAddModal() {
+  const { quickAddOpen } = useQuickAddState();
+  if (!quickAddOpen) return null;
+  return <QuickAddModalContent />;
+});
+
+const QuickAddModalContent: React.FC = () => {
   const {
     quickAddOpen,
     setQuickAddOpen,
     quickAddType,
     setQuickAddType,
+  } = useQuickAddState();
+  const {
     selectedDate,
     categories,
     habits,

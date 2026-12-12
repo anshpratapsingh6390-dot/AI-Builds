@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Repeat,
   Plus,
@@ -32,7 +32,7 @@ import {
 import { ConfirmModal } from '../components/ConfirmModal';
 import { Habit7DayProgressBar } from '../components/Habit7DayProgressBar';
 
-export const HabitsView: React.FC = () => {
+export const HabitsView: React.FC = React.memo(() => {
   const {
     habits,
     occurrences,
@@ -65,40 +65,63 @@ export const HabitsView: React.FC = () => {
   const todayStr = getTodayDateString();
 
   // Past 14 days dates for the consistency matrix
-  const pastDays = Array.from({ length: 14 }, (_, i) => {
-    const d = addDays(parseDate(todayStr), -13 + i);
-    return formatDateIso(d);
-  });
+  const pastDays = useMemo(
+    () =>
+      Array.from({ length: 14 }, (_, i) => {
+        const d = addDays(parseDate(todayStr), -13 + i);
+        return formatDateIso(d);
+      }),
+    [todayStr]
+  );
 
-  // Calculate habit stats map
-  const statsMap = new Map<
-    string,
-    { currentStreak: number; bestStreak: number; totalCompletions: number }
-  >();
-  habits.forEach((h) => {
-    const s = calculateHabitStreak(h, occurrences, todayStr);
-    statsMap.set(h.id, s);
-  });
+  // Memoize active habits, streak calculations, and 7-day consistency maps
+  const activeHabits = useMemo(() => habits.filter((h) => !h.isArchived), [habits]);
 
-  const activeHabits = habits.filter((h) => !h.isArchived);
+  const {
+    statsMap,
+    consistenciesMap,
+    avg7dConsistency,
+    activeStreaksCount,
+    longestCurrentStreak,
+    todayHabitRate,
+  } = useMemo(() => {
+    const sMap = new Map<
+      string,
+      { currentStreak: number; bestStreak: number; totalCompletions: number }
+    >();
+    let activeStreaks = 0;
+    let longestStreak = 0;
 
-  // 7-day consistency stats for each active habit
-  const consistenciesMap = new Map<
-    string,
-    ReturnType<typeof calculate7DayHabitConsistency>
-  >();
-  activeHabits.forEach((h) => {
-    consistenciesMap.set(h.id, calculate7DayHabitConsistency(h, occurrences, todayStr));
-  });
+    for (const h of habits) {
+      const s = calculateHabitStreak(h, occurrences, todayStr);
+      sMap.set(h.id, s);
+      if (s.currentStreak > 0) activeStreaks++;
+      if (s.currentStreak > longestStreak) longestStreak = s.currentStreak;
+    }
 
-  const avg7dConsistency = activeHabits.length > 0
-    ? Math.round(
-        Array.from(consistenciesMap.values()).reduce((sum, c) => sum + c.rate, 0) / activeHabits.length
-      )
-    : 0;
-  const activeStreaksCount = Array.from(statsMap.values()).filter((s) => s.currentStreak > 0).length;
-  const longestCurrentStreak = Math.max(0, ...Array.from(statsMap.values()).map((s) => s.currentStreak));
-  const todayHabitRate = calculateHabitCompletionRate(activeHabits, occurrences, todayStr);
+    const cMap = new Map<
+      string,
+      ReturnType<typeof calculate7DayHabitConsistency>
+    >();
+    let consistencySum = 0;
+    for (const h of activeHabits) {
+      const c = calculate7DayHabitConsistency(h, occurrences, todayStr);
+      cMap.set(h.id, c);
+      consistencySum += c.rate;
+    }
+
+    const avg7d = activeHabits.length > 0 ? Math.round(consistencySum / activeHabits.length) : 0;
+    const todayRate = calculateHabitCompletionRate(activeHabits, occurrences, todayStr);
+
+    return {
+      statsMap: sMap,
+      consistenciesMap: cMap,
+      avg7dConsistency: avg7d,
+      activeStreaksCount: activeStreaks,
+      longestCurrentStreak: longestStreak,
+      todayHabitRate: todayRate,
+    };
+  }, [habits, activeHabits, occurrences, todayStr]);
 
   const handleOpenQuantityModal = (habit: Habit, date: string) => {
     const existing = occurrences.find((o) => o.habitId === habit.id && o.date === date);
@@ -643,4 +666,4 @@ export const HabitsView: React.FC = () => {
       />
     </div>
   );
-};
+});

@@ -15,7 +15,7 @@ interface Habit7DayProgressBarProps {
   todayStr: string;
 }
 
-export const Habit7DayProgressBar: React.FC<Habit7DayProgressBarProps> = ({
+export const Habit7DayProgressBar: React.FC<Habit7DayProgressBarProps> = React.memo(({
   currentStreak,
   bestStreak,
   totalCompletions,
@@ -62,7 +62,7 @@ export const Habit7DayProgressBar: React.FC<Habit7DayProgressBarProps> = ({
                 : 'bg-neutral-850 border-neutral-750 text-neutral-400'
             }`}
           >
-            <Flame className={`w-3.5 h-3.5 ${currentStreak > 0 ? 'text-amber-400 fill-amber-400/30 animate-pulse' : 'text-neutral-500'}`} />
+            <Flame className={`w-3.5 h-3.5 ${currentStreak > 0 ? 'text-amber-400 fill-amber-400/30' : 'text-neutral-500'}`} />
             <span>{currentStreak} {currentStreak === 1 ? 'day' : 'days'} streak</span>
           </div>
           <span className={`text-[10px] px-2 py-0.5 rounded-md border font-medium hidden sm:inline-block ${streakBadge.color}`}>
@@ -156,4 +156,4 @@ export const Habit7DayProgressBar: React.FC<Habit7DayProgressBarProps> = ({
       </div>
     </div>
   );
-};
+});

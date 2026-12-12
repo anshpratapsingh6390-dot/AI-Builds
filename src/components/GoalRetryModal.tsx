@@ -12,7 +12,7 @@ import {
 import { Goal, ScheduleBlock, Task, TimeSession } from '../types';
 import { calculateGoalProgress } from '../utils/rules';
 import { addDays, formatDateIso, getTodayDateString, parseDate } from '../utils/dateUtils';
-import { useLifeOS } from '../context/LifeOSContext';
+import { useLifeOSActions } from '../context/LifeOSContext';
 
 interface GoalRetryModalProps {
   isOpen: boolean;
@@ -37,7 +37,7 @@ export const GoalRetryModal: React.FC<GoalRetryModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const { retryGoal } = useLifeOS();
+  const { retryGoal } = useLifeOSActions();
 
   const [newTitle, setNewTitle] = useState('');
   const [newStartDate, setNewStartDate] = useState(getTodayDateString());

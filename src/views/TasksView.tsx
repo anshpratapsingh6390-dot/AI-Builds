@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   CheckSquare,
   Plus,
@@ -22,7 +22,7 @@ import { Priority, Task, TaskStatus } from '../types';
 import { formatDateIso, formatDuration, getTodayDateString } from '../utils/dateUtils';
 import { ConfirmModal } from '../components/ConfirmModal';
 
-export const TasksView: React.FC = () => {
+export const TasksView: React.FC = React.memo(() => {
   const {
     tasks,
     categories,
@@ -52,56 +52,66 @@ export const TasksView: React.FC = () => {
 
   const todayStr = getTodayDateString();
 
-  // Filtering logic
-  const filteredTasks = tasks.filter((t) => {
-    // Search match
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      const matchTitle = t.title.toLowerCase().includes(q);
-      const matchDesc = t.description?.toLowerCase().includes(q);
-      const matchTags = (t.tags || []).some((tag) => tag.toLowerCase().includes(q));
-      if (!matchTitle && !matchDesc && !matchTags) return false;
+  // Single-pass tab counts (memoized on tasks & todayStr)
+  const { todayCount, upcomingCount, overdueCount, completedCount } = useMemo(() => {
+    let today = 0;
+    let upcoming = 0;
+    let overdue = 0;
+    let completed = 0;
+    for (const t of tasks) {
+      if (t.dueDate === todayStr) today++;
+      if (t.status === 'completed') {
+        completed++;
+      } else if (t.status !== 'cancelled' && t.dueDate) {
+        if (t.dueDate > todayStr) upcoming++;
+        else if (t.dueDate < todayStr) overdue++;
+      }
     }
+    return { todayCount: today, upcomingCount: upcoming, overdueCount: overdue, completedCount: completed };
+  }, [tasks, todayStr]);
 
-    // Category filter
-    if (selectedCategory !== 'all' && t.category !== selectedCategory) return false;
+  // Filtering + sorting logic (memoized)
+  const sortedTasks = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const filtered = tasks.filter((t) => {
+      if (q) {
+        const matchTitle = t.title.toLowerCase().includes(q);
+        const matchDesc = t.description?.toLowerCase().includes(q);
+        const matchTags = (t.tags || []).some((tag) => tag.toLowerCase().includes(q));
+        if (!matchTitle && !matchDesc && !matchTags) return false;
+      }
 
-    // Priority filter
-    if (selectedPriority !== 'all' && t.priority !== selectedPriority) return false;
+      if (selectedCategory !== 'all' && t.category !== selectedCategory) return false;
+      if (selectedPriority !== 'all' && t.priority !== selectedPriority) return false;
 
-    // Tab filter
-    switch (activeTab) {
-      case 'today':
-        return t.dueDate === todayStr;
-      case 'upcoming':
-        return t.dueDate && t.dueDate > todayStr && t.status !== 'completed' && t.status !== 'cancelled';
-      case 'overdue':
-        return t.dueDate && t.dueDate < todayStr && t.status !== 'completed' && t.status !== 'cancelled';
-      case 'completed':
-        return t.status === 'completed';
-      case 'all':
-      default:
-        return true;
-    }
-  });
+      switch (activeTab) {
+        case 'today':
+          return t.dueDate === todayStr;
+        case 'upcoming':
+          return Boolean(t.dueDate && t.dueDate > todayStr && t.status !== 'completed' && t.status !== 'cancelled');
+        case 'overdue':
+          return Boolean(t.dueDate && t.dueDate < todayStr && t.status !== 'completed' && t.status !== 'cancelled');
+        case 'completed':
+          return t.status === 'completed';
+        case 'all':
+        default:
+          return true;
+      }
+    });
 
-  // Sorting
-  const sortedTasks = [...filteredTasks].sort((a, b) => {
-    if (sortBy === 'priority') {
-      const pWeights = { urgent: 4, high: 3, medium: 2, low: 1 };
-      return (pWeights[b.priority] || 0) - (pWeights[a.priority] || 0);
-    }
-    if (sortBy === 'dueDate') {
-      if (!a.dueDate) return 1;
-      if (!b.dueDate) return -1;
-      return a.dueDate.localeCompare(b.dueDate);
-    }
-    return b.createdAt.localeCompare(a.createdAt);
-  });
-
-  const overdueCount = tasks.filter(
-    (t) => t.dueDate && t.dueDate < todayStr && t.status !== 'completed' && t.status !== 'cancelled'
-  ).length;
+    const pWeights = { urgent: 4, high: 3, medium: 2, low: 1 };
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'priority') {
+        return (pWeights[b.priority] || 0) - (pWeights[a.priority] || 0);
+      }
+      if (sortBy === 'dueDate') {
+        if (!a.dueDate) return 1;
+        if (!b.dueDate) return -1;
+        return a.dueDate.localeCompare(b.dueDate);
+      }
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+  }, [tasks, search, selectedCategory, selectedPriority, activeTab, todayStr, sortBy]);
 
   const handleDelete = async () => {
     if (deleteTaskId) {
@@ -141,19 +151,15 @@ export const TasksView: React.FC = () => {
       <div className="flex items-center gap-1 border-b border-neutral-800 overflow-x-auto pb-2 text-xs font-semibold">
         {[
           { id: 'all', label: 'All Tasks', count: tasks.length },
-          { id: 'today', label: 'Today', count: tasks.filter((t) => t.dueDate === todayStr).length },
-          {
-            id: 'upcoming',
-            label: 'Upcoming',
-            count: tasks.filter((t) => t.dueDate && t.dueDate > todayStr && t.status !== 'completed' && t.status !== 'cancelled').length,
-          },
+          { id: 'today', label: 'Today', count: todayCount },
+          { id: 'upcoming', label: 'Upcoming', count: upcomingCount },
           {
             id: 'overdue',
             label: 'Overdue',
             count: overdueCount,
             badgeColor: overdueCount > 0 ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30' : undefined,
           },
-          { id: 'completed', label: 'Completed', count: tasks.filter((t) => t.status === 'completed').length },
+          { id: 'completed', label: 'Completed', count: completedCount },
         ].map((tab) => {
           const active = activeTab === tab.id;
           return (
@@ -610,4 +616,4 @@ export const TasksView: React.FC = () => {
       />
     </div>
   );
-};
+});

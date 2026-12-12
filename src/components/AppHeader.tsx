@@ -1,4 +1,4 @@
-import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -229,6 +229,10 @@ export const AppHeader: React.FC<AppHeaderProps> = React.memo(({ onToggleMobileN
     setSelectedDate(formatDateIso(new Date()));
   };
 
+  const handleStopTimer = useCallback(() => {
+    void stopAndSaveTimer();
+  }, [stopAndSaveTimer]);
+
   // Date label formatting
   const dateObj = parseDate(selectedDate);
   const isToday = selectedDate === formatDateIso(new Date());
@@ -374,7 +378,7 @@ export const AppHeader: React.FC<AppHeaderProps> = React.memo(({ onToggleMobileN
             activeTimer={activeTimer}
             onResume={resumeTimer}
             onPause={pauseTimer}
-            onStop={() => stopAndSaveTimer()}
+            onStop={handleStopTimer}
           />
         )}
 

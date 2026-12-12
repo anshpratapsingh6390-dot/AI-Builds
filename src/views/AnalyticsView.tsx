@@ -43,7 +43,7 @@ import {
 import { StatCard } from '../components/StatCard';
 import { ScoreModal } from '../components/ScoreModal';
 
-export const AnalyticsView: React.FC = () => {
+export const AnalyticsView: React.FC = React.memo(() => {
   const {
     tasks,
     habits,
@@ -611,4 +611,4 @@ export const AnalyticsView: React.FC = () => {
       />
     </div>
   );
-};
+});

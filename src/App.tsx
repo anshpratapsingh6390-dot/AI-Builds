@@ -22,7 +22,9 @@ import { HistoryView } from './views/HistoryView';
 import { DataSettingsView } from './views/DataSettingsView';
 import { WoliAIView } from './views/WoliAIView';
 import { FloatingAIAssistant } from './components/FloatingAIAssistant';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { WoliAIProvider } from './context/WoliAIContext';
+import { Phase0ErrorBoundary, Phase0Profiler } from './diagnostics/phase0Instrumentation';
 
 import { Trophy, X as CloseIcon, ArrowRight } from 'lucide-react';
 
@@ -135,34 +137,40 @@ function LifeOSContent() {
         )}
 
         {/* Desktop & Mobile Sidebar */}
-        <AppSidebar
-          currentView={currentView}
-          onSelectView={setCurrentView}
-          mobileOpen={mobileNavOpen}
-          onCloseMobile={handleCloseMobileNav}
-        />
+        <Phase0Profiler id="AppSidebar">
+          <AppSidebar
+            currentView={currentView}
+            onSelectView={setCurrentView}
+            mobileOpen={mobileNavOpen}
+            onCloseMobile={handleCloseMobileNav}
+          />
+        </Phase0Profiler>
 
         {/* Main Content Area */}
         <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden">
           {/* Persistent App Header */}
-          <AppHeader
-            onToggleMobileNav={handleToggleMobileNav}
-            onNavigate={setCurrentView}
-          />
+          <Phase0Profiler id="AppHeader">
+            <AppHeader
+              onToggleMobileNav={handleToggleMobileNav}
+              onNavigate={setCurrentView}
+            />
+          </Phase0Profiler>
 
           {/* Scrollable View Container */}
           <main className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 max-w-7xl w-full mx-auto">
-            {currentView === 'dashboard' && <DashboardView onNavigate={setCurrentView} />}
-            {currentView === 'planner' && <DailyPlannerView />}
-            {currentView === 'tasks' && <TasksView />}
-            {currentView === 'habits' && <HabitsView />}
-            {currentView === 'timer' && <TimeTrackerView />}
-            {currentView === 'goals' && <GoalsView />}
-            {currentView === 'calendar' && <CalendarView onNavigate={setCurrentView} />}
-            {currentView === 'analytics' && <AnalyticsView />}
-            {currentView === 'history' && <HistoryView />}
-            {currentView === 'settings' && <DataSettingsView />}
-            {currentView === 'assistant' && <WoliAIView onNavigate={setCurrentView} />}
+            <Phase0Profiler id={`ActiveView:${currentView}`}>
+              {currentView === 'dashboard' && <DashboardView onNavigate={setCurrentView} />}
+              {currentView === 'planner' && <DailyPlannerView />}
+              {currentView === 'tasks' && <TasksView />}
+              {currentView === 'habits' && <HabitsView />}
+              {currentView === 'timer' && <TimeTrackerView />}
+              {currentView === 'goals' && <GoalsView />}
+              {currentView === 'calendar' && <CalendarView onNavigate={setCurrentView} />}
+              {currentView === 'analytics' && <AnalyticsView />}
+              {currentView === 'history' && <HistoryView />}
+              {currentView === 'settings' && <DataSettingsView />}
+              {currentView === 'assistant' && <WoliAIView onNavigate={setCurrentView} />}
+            </Phase0Profiler>
           </main>
         </div>
 
@@ -170,7 +178,9 @@ function LifeOSContent() {
         <FloatingAIAssistant onOpenFullView={handleOpenFullAssistant} />
 
         {/* Universal Quick Add Modal */}
-        <QuickAddModal />
+        <Phase0Profiler id="QuickAddModal">
+          <QuickAddModal />
+        </Phase0Profiler>
 
         {/* Offline Status & IndexedDB Notification */}
         <OfflineIndicator />
@@ -184,8 +194,14 @@ function LifeOSContent() {
 
 export default function App() {
   return (
-    <LifeOSProvider>
-      <LifeOSContent />
-    </LifeOSProvider>
+    <ErrorBoundary>
+      <Phase0ErrorBoundary>
+        <Phase0Profiler id="LifeOSProvider">
+          <LifeOSProvider>
+            <LifeOSContent />
+          </LifeOSProvider>
+        </Phase0Profiler>
+      </Phase0ErrorBoundary>
+    </ErrorBoundary>
   );
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -28,7 +28,7 @@ interface CalendarViewProps {
   onNavigate: (view: ViewType) => void;
 }
 
-export const CalendarView: React.FC<CalendarViewProps> = ({ onNavigate }) => {
+export const CalendarView: React.FC<CalendarViewProps> = React.memo(({ onNavigate }) => {
   const {
     tasks,
     habits,
@@ -75,23 +75,65 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ onNavigate }) => {
     setSelectedDate(todayStr);
   };
 
-  // Month days array
-  const monthDays = getDaysInMonth(currentYear, currentMonth);
+  // Month days array (memoized per year/month)
+  const monthDays = useMemo(() => getDaysInMonth(currentYear, currentMonth), [currentYear, currentMonth]);
   const firstDayIndex = monthDays[0].getDay(); // 0 is Sunday, 1 is Monday
-  // Days to prepend for alignment (assuming Monday start)
   const offset = (firstDayIndex + 6) % 7;
 
-  // Selected date details
-  const selTasks = tasks.filter((t) => t.dueDate === selectedDate);
-  const selBlocks = scheduleBlocks.filter((b) => b.date === selectedDate);
-  const selOccurrences = occurrences.filter((o) => o.date === selectedDate);
-  const selSessions = timeSessions.filter((s) => s.startTime.startsWith(selectedDate));
-  const selTrackedMinutes = calculateCreditedWorkingTime(selectedDate, scheduleBlocks, timeSessions, tasks).totalTrackedMinutes;
+  // Precompute cell summaries for all days in the visible month (avoids 31x full-table scans on day selection)
+  const monthCellSummaryMap = useMemo(() => {
+    const taskCountByDate = new Map<string, number>();
+    for (const t of tasks) {
+      if (t.dueDate) taskCountByDate.set(t.dueDate, (taskCountByDate.get(t.dueDate) || 0) + 1);
+    }
 
-  const monthName = new Date(currentYear, currentMonth, 1).toLocaleDateString('en-US', {
-    month: 'long',
-    year: 'numeric',
-  });
+    const blockCountByDate = new Map<string, number>();
+    for (const b of scheduleBlocks) {
+      blockCountByDate.set(b.date, (blockCountByDate.get(b.date) || 0) + 1);
+    }
+
+    const occCountByDate = new Map<string, number>();
+    for (const o of occurrences) {
+      if (o.status === 'completed') {
+        occCountByDate.set(o.date, (occCountByDate.get(o.date) || 0) + 1);
+      }
+    }
+
+    const summary = new Map<
+      string,
+      { taskCount: number; blockCount: number; occCount: number; minutes: number }
+    >();
+    for (const d of monthDays) {
+      const dStr = formatDateIso(d);
+      const taskCount = taskCountByDate.get(dStr) || 0;
+      const blockCount = blockCountByDate.get(dStr) || 0;
+      const occCount = occCountByDate.get(dStr) || 0;
+      const minutes = calculateCreditedWorkingTime(dStr, scheduleBlocks, timeSessions, tasks).totalTrackedMinutes;
+      summary.set(dStr, { taskCount, blockCount, occCount, minutes });
+    }
+    return summary;
+  }, [monthDays, tasks, scheduleBlocks, occurrences, timeSessions]);
+
+  // Selected date details (memoized)
+  const { selTasks, selBlocks, selOccurrences, selSessions, selTrackedMinutes } = useMemo(
+    () => ({
+      selTasks: tasks.filter((t) => t.dueDate === selectedDate),
+      selBlocks: scheduleBlocks.filter((b) => b.date === selectedDate),
+      selOccurrences: occurrences.filter((o) => o.date === selectedDate),
+      selSessions: timeSessions.filter((s) => s.startTime.startsWith(selectedDate)),
+      selTrackedMinutes: calculateCreditedWorkingTime(selectedDate, scheduleBlocks, timeSessions, tasks).totalTrackedMinutes,
+    }),
+    [selectedDate, tasks, scheduleBlocks, occurrences, timeSessions]
+  );
+
+  const monthName = useMemo(
+    () =>
+      new Date(currentYear, currentMonth, 1).toLocaleDateString('en-US', {
+        month: 'long',
+        year: 'numeric',
+      }),
+    [currentYear, currentMonth]
+  );
 
   return (
     <div className="space-y-6 pb-12 animate-in fade-in duration-200">
@@ -162,12 +204,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ onNavigate }) => {
               const dStr = formatDateIso(d);
               const isToday = dStr === todayStr;
               const isSelected = dStr === selectedDate;
-
-              // Aggregate counts for cell
-              const dayTasks = tasks.filter((t) => t.dueDate === dStr);
-              const dayBlocks = scheduleBlocks.filter((b) => b.date === dStr);
-              const dayOccs = occurrences.filter((o) => o.date === dStr && o.status === 'completed');
-              const dayMinutes = calculateCreditedWorkingTime(dStr, scheduleBlocks, timeSessions, tasks).totalTrackedMinutes;
+              const cell = monthCellSummaryMap.get(dStr);
+              const dayTaskCount = cell?.taskCount || 0;
+              const dayBlockCount = cell?.blockCount || 0;
+              const dayOccCount = cell?.occCount || 0;
+              const dayMinutes = cell?.minutes || 0;
 
               return (
                 <div
@@ -203,22 +244,22 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ onNavigate }) => {
 
                   {/* Day activity dots/pills */}
                   <div className="space-y-1 mt-1">
-                    {dayTasks.length > 0 && (
+                    {dayTaskCount > 0 && (
                       <div className="flex items-center gap-1 text-[10px] text-neutral-400 truncate">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                        <span>{dayTasks.length} tasks</span>
+                        <span>{dayTaskCount} tasks</span>
                       </div>
                     )}
-                    {dayOccs.length > 0 && (
+                    {dayOccCount > 0 && (
                       <div className="flex items-center gap-1 text-[10px] text-neutral-400 truncate">
                         <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 shrink-0" />
-                        <span>{dayOccs.length} habits</span>
+                        <span>{dayOccCount} habits</span>
                       </div>
                     )}
-                    {dayBlocks.length > 0 && (
+                    {dayBlockCount > 0 && (
                       <div className="flex items-center gap-1 text-[10px] text-neutral-400 truncate">
                         <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
-                        <span>{dayBlocks.length} blocks</span>
+                        <span>{dayBlockCount} blocks</span>
                       </div>
                     )}
                   </div>
@@ -327,4 +368,4 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ onNavigate }) => {
       </div>
     </div>
   );
-};
+});

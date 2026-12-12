@@ -47,7 +47,7 @@ import {
 } from '../utils/rules';
 import { ConfirmModal } from '../components/ConfirmModal';
 
-export const DailyPlannerView: React.FC = () => {
+export const DailyPlannerView: React.FC = React.memo(() => {
   const {
     scheduleBlocks,
     tasks,
@@ -93,18 +93,25 @@ export const DailyPlannerView: React.FC = () => {
   const [delayReason, setDelayReason] = useState('');
   const [overlapWarning, setOverlapWarning] = useState<string | null>(null);
 
-  // Filter blocks for selected date
-  const dayBlocks = scheduleBlocks
-    .filter((b) => b.date === selectedDate)
-    .sort((a, b) => a.startTime.localeCompare(b.startTime));
-
-  // Unscheduled tasks for selected date or open tasks
-  const unscheduledTasks = tasks.filter(
-    (t) =>
-      t.status !== 'completed' &&
-      t.status !== 'cancelled' &&
-      (!t.scheduleBlockId || !scheduleBlocks.some((b) => b.id === t.scheduleBlockId))
+  // Filter blocks for selected date (memoized)
+  const dayBlocks = useMemo(
+    () =>
+      scheduleBlocks
+        .filter((b) => b.date === selectedDate)
+        .sort((a, b) => a.startTime.localeCompare(b.startTime)),
+    [scheduleBlocks, selectedDate]
   );
+
+  // Unscheduled tasks for selected date or open tasks (O(N) via Set)
+  const unscheduledTasks = useMemo(() => {
+    const blockIds = new Set(scheduleBlocks.map((b) => b.id));
+    return tasks.filter(
+      (t) =>
+        t.status !== 'completed' &&
+        t.status !== 'cancelled' &&
+        (!t.scheduleBlockId || !blockIds.has(t.scheduleBlockId))
+    );
+  }, [tasks, scheduleBlocks]);
 
   // Full 24-hour timeline slots (00:00 - 23:00 / 12:00 AM - 11:00 PM)
   const hours = useMemo(() => Array.from({ length: 24 }, (_, i) => i), []);
@@ -1515,4 +1522,4 @@ export const DailyPlannerView: React.FC = () => {
       />
     </div>
   );
-};
+});

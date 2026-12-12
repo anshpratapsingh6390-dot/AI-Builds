@@ -23,18 +23,36 @@ import {
 
 dotenv.config();
 
+process.on('unhandledRejection', (reason) => {
+  console.error('[WOLI OS Server] Unhandled promise rejection:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[WOLI OS Server] Uncaught exception:', err);
+});
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
 const httpServer = http.createServer(app);
 const PORT = parseServerPort();
+const SERVER_STARTED_AT = new Date().toISOString();
 
 app.use(express.json({ limit: '12mb' }));
 
-// Lightweight health check endpoint for container readiness probes
+// Lightweight health check endpoint for container readiness probes & restart diagnostics
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, mode: process.env.NODE_ENV || 'development' });
+  res.json({
+    ok: true,
+    mode: process.env.NODE_ENV || 'development',
+    pid: process.pid,
+    startedAt: SERVER_STARTED_AT,
+    uptimeSeconds: Number(process.uptime().toFixed(2)),
+    disableHmr: process.env.DISABLE_HMR === 'true',
+    viteClientStubbed:
+      process.env.NODE_ENV !== 'production' && shouldStubViteClient(process.env),
+  });
 });
 
 // Health & Gemini availability check (never exposes secrets)
@@ -294,6 +312,31 @@ async function startServer() {
         res.send(noOpViteClient);
       });
     }
+
+    // Dev-only kill-switch for any browser still polling the removed dev-dist/sw.js or /sw.js:
+    // clears stale Workbox/app-shell caches and unregisters itself without reloading pages.
+    const devKillSwitchSw = [
+      "self.addEventListener('install', () => { self.skipWaiting(); });",
+      "self.addEventListener('activate', (event) => {",
+      '  event.waitUntil((async () => {',
+      '    try {',
+      '      const keys = await caches.keys();',
+      '      await Promise.all(keys.map((key) => caches.delete(key)));',
+      '    } catch {}',
+      '    try {',
+      '      await self.registration.unregister();',
+      '    } catch {}',
+      '  })());',
+      '});',
+      '',
+    ].join('\n');
+
+    app.get(['/dev-dist/sw.js', '/sw.js'], (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store, max-age=0');
+      res.setHeader('Service-Worker-Allowed', '/');
+      res.send(devKillSwitchSw);
+    });
 
     app.use((req, res, next) => {
       if (viteError) {

@@ -51,7 +51,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
   mobileOpen,
   onCloseMobile,
 }) => {
-  const { tasks, activeTimer, habits } = useLifeOS();
+  const { tasks, activeTimer } = useLifeOS();
 
   // Calculate overdue tasks count for badge
   const todayStr = formatDateIso(new Date());
@@ -64,19 +64,23 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
     [tasks, todayStr]
   );
 
-  const navItems: NavItem[] = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'assistant', label: 'WOLI AI', icon: Sparkles, badge: 'AI', badgeColor: 'bg-indigo-600/30 text-indigo-300 border border-indigo-500/40' },
-    { id: 'planner', label: 'Daily Planner', icon: CalendarDays },
-    { id: 'tasks', label: 'Tasks', icon: CheckSquare, badge: overdueCount > 0 ? overdueCount : undefined, badgeColor: 'bg-rose-500/20 text-rose-400 border border-rose-500/30' },
-    { id: 'habits', label: 'Habits', icon: Repeat },
-    { id: 'timer', label: 'Time Tracker', icon: Clock, badge: activeTimer ? 'Active' : undefined, badgeColor: 'bg-indigo-500/20 text-indigo-400 animate-pulse' },
-    { id: 'goals', label: 'Goals', icon: Target },
-    { id: 'calendar', label: 'Calendar', icon: Calendar },
-    { id: 'analytics', label: 'Analytics', icon: BarChart3 },
-    { id: 'history', label: 'History & Reviews', icon: BookOpen },
-    { id: 'settings', label: 'Data & Settings', icon: Settings },
-  ];
+  const hasActiveTimer = Boolean(activeTimer);
+  const navItems: NavItem[] = useMemo(
+    () => [
+      { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      { id: 'assistant', label: 'WOLI AI', icon: Sparkles, badge: 'AI', badgeColor: 'bg-indigo-600/30 text-indigo-300 border border-indigo-500/40' },
+      { id: 'planner', label: 'Daily Planner', icon: CalendarDays },
+      { id: 'tasks', label: 'Tasks', icon: CheckSquare, badge: overdueCount > 0 ? overdueCount : undefined, badgeColor: 'bg-rose-500/20 text-rose-400 border border-rose-500/30' },
+      { id: 'habits', label: 'Habits', icon: Repeat },
+      { id: 'timer', label: 'Time Tracker', icon: Clock, badge: hasActiveTimer ? 'Active' : undefined, badgeColor: 'bg-indigo-500/20 text-indigo-400' },
+      { id: 'goals', label: 'Goals', icon: Target },
+      { id: 'calendar', label: 'Calendar', icon: Calendar },
+      { id: 'analytics', label: 'Analytics', icon: BarChart3 },
+      { id: 'history', label: 'History & Reviews', icon: BookOpen },
+      { id: 'settings', label: 'Data & Settings', icon: Settings },
+    ],
+    [overdueCount, hasActiveTimer]
+  );
 
   const handleNavClick = (id: ViewType) => {
     onSelectView(id);
@@ -153,7 +157,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
             <span className="text-[11px] font-semibold text-neutral-300 flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-indigo-400" /> Local-First DB
             </span>
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" title="IndexedDB Connected" />
+            <span className="w-2 h-2 rounded-full bg-emerald-500" title="IndexedDB Connected" />
           </div>
           <p className="text-[10px] text-neutral-400 leading-relaxed">
             Multi-year persistent offline storage via IndexedDB. Your data stays entirely in your browser.

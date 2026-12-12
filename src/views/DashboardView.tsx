@@ -40,7 +40,7 @@ interface DashboardViewProps {
   onNavigate: (view: ViewType) => void;
 }
 
-export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
+export const DashboardView: React.FC<DashboardViewProps> = React.memo(({ onNavigate }) => {
   const {
     tasks,
     habits,
@@ -911,4 +911,4 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
       />
     </div>
   );
-};
+});
