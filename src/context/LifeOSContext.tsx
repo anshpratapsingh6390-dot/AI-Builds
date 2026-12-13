@@ -36,6 +36,7 @@ import {
   calculateGoalProgress,
   doesBlockMatchGoalByName,
   getGoalEffectiveProgressMethod,
+  getTimeSessionLocalDate,
   isGoalPlannerNameSyncEnabled,
   isProductiveCategoryDefault,
   prepareGoalCompletionPatch,
@@ -725,28 +726,10 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
         await recalculateTaskActualDuration(activeTimer.linkedTaskId);
       }
 
-      // If linked to a habit, update or create today's habit occurrence duration
+      // If linked to a habit, update or create the session day's habit occurrence duration and promote to completed when target is reached
       if (activeTimer.linkedHabitId) {
-        const today = getTodayDateString();
-        const existingOcc = await db.habitOccurrences
-          .where({ habitId: activeTimer.linkedHabitId, date: today })
-          .first();
-        if (existingOcc) {
-          await db.habitOccurrences.update(existingOcc.id, {
-            completedDuration: (existingOcc.completedDuration || 0) + durationMinutes,
-            updatedAt: new Date().toISOString(),
-          });
-        } else {
-          await db.habitOccurrences.put({
-            id: `occ-${activeTimer.linkedHabitId}-${today}`,
-            habitId: activeTimer.linkedHabitId,
-            date: today,
-            status: 'partial',
-            completedQuantity: 0,
-            completedDuration: durationMinutes,
-            updatedAt: new Date().toISOString(),
-          });
-        }
+        const sessionDate = getTimeSessionLocalDate(newSession.startTime) || getTodayDateString();
+        await syncHabitOccurrenceFromDuration(activeTimer.linkedHabitId, sessionDate, durationMinutes);
       }
     });
 
@@ -772,6 +755,64 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
     });
   };
 
+  const recalculateScheduleBlockActualDuration = async (blockId: string) => {
+    const block = await db.scheduleBlocks.get(blockId);
+    if (!block) return;
+    const allSessions = await db.timeSessions.toArray();
+    const linkedSessions = allSessions.filter((s) => s.linkedScheduleBlockId === blockId);
+    const totalSessionMins = linkedSessions.reduce((sum, s) => sum + s.durationMinutes, 0);
+    const nextActual =
+      totalSessionMins > 0
+        ? totalSessionMins
+        : block.status === 'completed'
+        ? block.plannedDuration
+        : 0;
+    await db.scheduleBlocks.update(blockId, {
+      actualDuration: nextActual,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const syncHabitOccurrenceFromDuration = async (
+    habitId: string,
+    dateStr: string,
+    deltaMinutes: number
+  ) => {
+    if (deltaMinutes <= 0) return;
+    const nowIso = new Date().toISOString();
+    const habit = await db.habits.get(habitId);
+    const existingOcc = await db.habitOccurrences
+      .where({ habitId, date: dateStr })
+      .first();
+    const nextDuration = (existingOcc?.completedDuration || 0) + deltaMinutes;
+    const target = habit?.targetQuantity || 1;
+    const reachesTarget =
+      habit?.targetType === 'binary' ||
+      (habit?.targetType === 'duration' && nextDuration >= target) ||
+      existingOcc?.status === 'completed';
+    const nextStatus: HabitOccurrenceStatus = reachesTarget ? 'completed' : 'partial';
+
+    if (existingOcc) {
+      await db.habitOccurrences.update(existingOcc.id, {
+        status: nextStatus,
+        completedDuration: nextDuration,
+        completedAt: reachesTarget ? existingOcc.completedAt || nowIso : undefined,
+        updatedAt: nowIso,
+      });
+    } else {
+      await db.habitOccurrences.put({
+        id: `occ-${habitId}-${dateStr}`,
+        habitId,
+        date: dateStr,
+        status: nextStatus,
+        completedQuantity: habit?.targetType === 'binary' ? 1 : 0,
+        completedDuration: nextDuration,
+        completedAt: reachesTarget ? nowIso : undefined,
+        updatedAt: nowIso,
+      });
+    }
+  };
+
   const recordManualTime = useCallback(async (session: Omit<TimeSession, 'id' | 'createdAt'>) => {
     const newSession: TimeSession = {
       ...session,
@@ -784,6 +825,19 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
       // Update task duration if linked
       if (newSession.linkedTaskId) {
         await recalculateTaskActualDuration(newSession.linkedTaskId);
+      }
+      // Update schedule block duration if linked
+      if (newSession.linkedScheduleBlockId) {
+        await recalculateScheduleBlockActualDuration(newSession.linkedScheduleBlockId);
+      }
+      // Update habit occurrence if linked
+      if (newSession.linkedHabitId) {
+        const sessionDate = getTimeSessionLocalDate(newSession.startTime) || getTodayDateString();
+        await syncHabitOccurrenceFromDuration(
+          newSession.linkedHabitId,
+          sessionDate,
+          newSession.durationMinutes
+        );
       }
     });
 
@@ -803,6 +857,14 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
       for (const taskId of affectedTaskIds) {
         await recalculateTaskActualDuration(taskId);
       }
+
+      const affectedBlockIds = new Set<string>();
+      if (current.linkedScheduleBlockId) affectedBlockIds.add(current.linkedScheduleBlockId);
+      if (updates.linkedScheduleBlockId) affectedBlockIds.add(updates.linkedScheduleBlockId);
+
+      for (const blockId of affectedBlockIds) {
+        await recalculateScheduleBlockActualDuration(blockId);
+      }
     });
 
     await refreshAll();
@@ -816,6 +878,9 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (current.linkedTaskId) {
         await recalculateTaskActualDuration(current.linkedTaskId);
+      }
+      if (current.linkedScheduleBlockId) {
+        await recalculateScheduleBlockActualDuration(current.linkedScheduleBlockId);
       }
     });
 
@@ -918,11 +983,22 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
-      // If linked to a schedule block, update schedule block status
-      const linkedBlock = await db.scheduleBlocks.where('linkedTaskId').equals(id).first();
-      if (linkedBlock && updates.status) {
-        const blockStatus = updates.status === 'completed' ? 'completed' : updates.status === 'in_progress' ? 'in_progress' : 'scheduled';
-        await db.scheduleBlocks.update(linkedBlock.id, { status: blockStatus, updatedAt: now });
+      // If linked to schedule blocks, update all linked blocks' statuses
+      if (updates.status) {
+        const linkedBlocks = await db.scheduleBlocks.where('linkedTaskId').equals(id).toArray();
+        const blockStatus =
+          updates.status === 'completed'
+            ? 'completed'
+            : updates.status === 'in_progress'
+            ? 'in_progress'
+            : updates.status === 'cancelled'
+            ? 'cancelled'
+            : updates.status === 'skipped'
+            ? 'skipped'
+            : 'scheduled';
+        for (const linkedBlock of linkedBlocks) {
+          await db.scheduleBlocks.update(linkedBlock.id, { status: blockStatus, updatedAt: now });
+        }
       }
     });
 
@@ -1083,12 +1159,13 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
     notes?: string
   ) => {
     const now = new Date().toISOString();
+    const shouldClear = status === 'missed' && (!notes || !notes.trim());
+
     // Optimistic UI update so habit taps feel instantaneous
     setOccurrences((prev) => {
       const idx = prev.findIndex((o) => o.habitId === habitId && o.date === date);
       if (idx >= 0) {
-        const existing = prev[idx];
-        if (status === 'missed' && existing.status === 'completed') {
+        if (shouldClear) {
           return prev.filter((_, i) => i !== idx);
         }
         return prev.map((o, i) =>
@@ -1099,11 +1176,14 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
                 completedQuantity: qty !== undefined ? qty : o.completedQuantity,
                 completedDuration: duration !== undefined ? duration : o.completedDuration,
                 notes: notes !== undefined ? notes : o.notes,
-                completedAt: status === 'completed' ? now : o.completedAt,
+                completedAt: status === 'completed' ? now : undefined,
                 updatedAt: now,
               }
             : o
         );
+      }
+      if (shouldClear) {
+        return prev;
       }
       return [
         ...prev,
@@ -1125,8 +1205,8 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
       const existing = await db.habitOccurrences.where({ habitId, date }).first();
 
       if (existing) {
-        if (status === 'missed' && existing.status === 'completed') {
-          // Toggle back to not done
+        if (shouldClear) {
+          // Clear completed, partial, or skipped occurrence cleanly
           await db.habitOccurrences.delete(existing.id);
         } else {
           await db.habitOccurrences.update(existing.id, {
@@ -1134,11 +1214,11 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
             completedQuantity: qty !== undefined ? qty : existing.completedQuantity,
             completedDuration: duration !== undefined ? duration : existing.completedDuration,
             notes: notes !== undefined ? notes : existing.notes,
-            completedAt: status === 'completed' ? now : existing.completedAt,
+            completedAt: status === 'completed' ? now : undefined,
             updatedAt: now,
           });
         }
-      } else {
+      } else if (!shouldClear) {
         const id = `occ-${habitId}-${date}`;
         await db.habitOccurrences.put({
           id,
@@ -1297,15 +1377,60 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
           if (updates.status === 'completed') {
             taskUpdates.status = 'completed';
             taskUpdates.completedAt = now;
-          } else if (updates.status === 'scheduled' && updates.actualDuration === 0) {
-            taskUpdates.status = 'not_started';
-            taskUpdates.completedAt = undefined;
+          } else if (updates.status === 'scheduled' && task.status === 'completed') {
+            const siblingBlocks = await db.scheduleBlocks
+              .where('linkedTaskId')
+              .equals(linkedTaskId)
+              .toArray();
+            const hasAnotherCompleted = siblingBlocks.some(
+              (b) => b.id !== id && b.status === 'completed'
+            );
+            if (!hasAnotherCompleted) {
+              taskUpdates.status = 'not_started';
+              taskUpdates.completedAt = undefined;
+            }
           }
           await db.tasks.update(linkedTaskId, taskUpdates);
 
           // Recalculate authoritative actualDuration from all timeSessions + completed blocks
           if (updates.actualDuration !== undefined || updates.status !== undefined) {
             await recalculateTaskActualDuration(linkedTaskId);
+          }
+        }
+      }
+
+      const linkedHabitId = updates.linkedHabitId !== undefined ? updates.linkedHabitId : block?.linkedHabitId;
+      if (linkedHabitId && updates.status === 'completed' && block?.status !== 'completed') {
+        const blockDate = updates.date || block?.date || getTodayDateString();
+        const habit = await db.habits.get(linkedHabitId);
+        if (habit) {
+          const existingOcc = await db.habitOccurrences
+            .where({ habitId: linkedHabitId, date: blockDate })
+            .first();
+          if (existingOcc?.status !== 'completed') {
+            const isDuration = habit.targetType === 'duration';
+            const fullTarget = habit.targetQuantity || 1;
+            const blockMins = updates.actualDuration || block?.actualDuration || block?.plannedDuration || fullTarget;
+            if (existingOcc) {
+              await db.habitOccurrences.update(existingOcc.id, {
+                status: 'completed',
+                completedQuantity: isDuration ? existingOcc.completedQuantity : fullTarget,
+                completedDuration: isDuration ? Math.max(existingOcc.completedDuration || 0, blockMins, fullTarget) : existingOcc.completedDuration,
+                completedAt: now,
+                updatedAt: now,
+              });
+            } else {
+              await db.habitOccurrences.put({
+                id: `occ-${linkedHabitId}-${blockDate}`,
+                habitId: linkedHabitId,
+                date: blockDate,
+                status: 'completed',
+                completedQuantity: isDuration ? 0 : fullTarget,
+                completedDuration: isDuration ? Math.max(blockMins, fullTarget) : 0,
+                completedAt: now,
+                updatedAt: now,
+              });
+            }
           }
         }
       }

@@ -244,7 +244,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offs
 .slide-in-from-bottom { animation-name: wolin-sheet; }
 .slide-in-from-left { animation-name: wolin-slide-left; }
 
-.view-enter { animation: wolin-rise 220ms var(--ease-out-soft) both; }
+.view-enter { animation: wolin-rise 220ms var(--ease-out-soft) backwards; }
 .pop-in     { animation: wolin-pop 160ms var(--ease-out-soft) both; transform-origin: top right; }
 .sheet-in   { animation: wolin-sheet 220ms var(--ease-out-soft) both; }
 .check-pop  { animation: wolin-check 280ms var(--ease-out-soft) both; }

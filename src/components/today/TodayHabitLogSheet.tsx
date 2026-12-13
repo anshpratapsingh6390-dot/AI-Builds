@@ -41,15 +41,17 @@ export const TodayHabitLogSheet = React.memo(function TodayHabitLogSheet({
 
   const handleSave = async (val: number) => {
     if (!habit) return;
-    const clean = Math.max(0, val);
+    const clean = Math.max(0, Number.isFinite(val) ? val : 0);
+    const isDuration = habit.targetType === 'duration';
+    const target = habit.targetQuantity || 1;
     const status: HabitOccurrenceStatus =
-      clean >= habit.targetQuantity ? 'completed' : clean > 0 ? 'partial' : 'missed';
+      clean >= target ? 'completed' : clean > 0 ? 'partial' : 'missed';
     await onSave(
       habit.id,
       date,
       status,
-      clean,
-      habit.targetType === 'duration' ? clean : 0
+      isDuration ? 0 : clean,
+      isDuration ? clean : 0
     );
     onClose();
   };

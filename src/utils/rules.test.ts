@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   calculateHabitStreak,
   calculate7DayHabitConsistency,
+  calculateHabitCompletionRate,
   calculateTaskCompletionRate,
   calculateScheduleAdherence,
   calculateProductivityScore,
@@ -10,6 +11,7 @@ import {
   isHabitScheduledOnDate,
   calculateCreditedWorkingTime,
   calculatePeriodWorkingTime,
+  getTimeSessionLocalDate,
 } from './rules';
 import {
   checkTimeOverlap,
@@ -2163,4 +2165,186 @@ test('Regression: Daily Planner schedule block linked to goal syncs hour progres
   assert.equal(progReverted.percentage, 50);
   assert.equal(progReverted.targetAchieved, false);
   assert.equal(progReverted.status, 'active');
+});
+
+test('habit completion rate: quantity/duration habits, proportional partials, skipped exclusion, and productivity score lift', () => {
+  const habits: Habit[] = [
+    {
+      id: 'h-dsa',
+      name: 'DSA & Coding Practice',
+      category: 'Coding',
+      icon: 'terminal',
+      color: '#0ea5e9',
+      startDate: '2026-12-01',
+      frequency: 'daily',
+      selectedWeekdays: [0, 1, 2, 3, 4, 5, 6],
+      targetType: 'duration',
+      targetQuantity: 60,
+      unitOfMeasurement: 'minutes',
+      isArchived: false,
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+    },
+    {
+      id: 'h-read',
+      name: 'Technical Reading',
+      category: 'Reading',
+      icon: 'book-open',
+      color: '#8b5cf6',
+      startDate: '2026-12-01',
+      frequency: 'daily',
+      selectedWeekdays: [0, 1, 2, 3, 4, 5, 6],
+      targetType: 'quantity',
+      targetQuantity: 15,
+      unitOfMeasurement: 'pages',
+      isArchived: false,
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+    },
+  ];
+
+  const baseOccs: HabitOccurrence[] = [
+    {
+      id: 'occ-dsa',
+      habitId: 'h-dsa',
+      date: '2026-12-13',
+      status: 'completed',
+      completedQuantity: 0,
+      completedDuration: 60,
+      updatedAt: '2026-12-13T10:00:00Z',
+    },
+  ];
+
+  // Baseline: 1 of 2 completed -> 50%
+  const before = calculateHabitCompletionRate(habits, baseOccs, '2026-12-13');
+  assert.equal(before.completedCount, 1);
+  assert.equal(before.scheduledCount, 2);
+  assert.equal(before.rate, 50);
+
+  const scoreBefore = calculateProductivityScore(33, before.rate, 67);
+  assert.equal(scoreBefore.score, 48);
+
+  // Completing Technical Reading (quantity habit) lifts habit rate to 100% and score to 63%
+  const afterComplete = calculateHabitCompletionRate(
+    habits,
+    [
+      ...baseOccs,
+      {
+        id: 'occ-read',
+        habitId: 'h-read',
+        date: '2026-12-13',
+        status: 'completed',
+        completedQuantity: 15,
+        completedDuration: 0,
+        updatedAt: '2026-12-13T11:00:00Z',
+      },
+    ],
+    '2026-12-13'
+  );
+  assert.equal(afterComplete.completedCount, 2);
+  assert.equal(afterComplete.scheduledCount, 2);
+  assert.equal(afterComplete.rate, 100);
+  const scoreAfter = calculateProductivityScore(33, afterComplete.rate, 67);
+  assert.equal(scoreAfter.score, 63);
+
+  // Partial progress (9 of 15 pages = 0.6) -> (1 + 0.6) / 2 = 80%
+  const partialRate = calculateHabitCompletionRate(
+    habits,
+    [
+      ...baseOccs,
+      {
+        id: 'occ-read-partial',
+        habitId: 'h-read',
+        date: '2026-12-13',
+        status: 'partial',
+        completedQuantity: 9,
+        completedDuration: 0,
+        updatedAt: '2026-12-13T11:00:00Z',
+      },
+    ],
+    '2026-12-13'
+  );
+  assert.equal(partialRate.completedCount, 1);
+  assert.equal(partialRate.scheduledCount, 2);
+  assert.equal(partialRate.rate, 80);
+
+  // Skipped habit stays out of denominator -> 1 / 1 = 100%
+  const skippedRate = calculateHabitCompletionRate(
+    habits,
+    [
+      ...baseOccs,
+      {
+        id: 'occ-read-skip',
+        habitId: 'h-read',
+        date: '2026-12-13',
+        status: 'skipped',
+        completedQuantity: 0,
+        completedDuration: 0,
+        updatedAt: '2026-12-13T11:00:00Z',
+      },
+    ],
+    '2026-12-13'
+  );
+  assert.equal(skippedRate.completedCount, 1);
+  assert.equal(skippedRate.scheduledCount, 1);
+  assert.equal(skippedRate.rate, 100);
+});
+
+test('skipped habit days are neutral for streaks and 7-day consistency', () => {
+  const habit: Habit = {
+    id: 'h-streak',
+    name: 'Daily Walk',
+    category: 'Health',
+    icon: 'activity',
+    color: '#10b981',
+    startDate: '2026-12-01',
+    frequency: 'daily',
+    selectedWeekdays: [0, 1, 2, 3, 4, 5, 6],
+    targetType: 'binary',
+    targetQuantity: 1,
+    unitOfMeasurement: 'session',
+    isArchived: false,
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z',
+  };
+
+  const occurrences: HabitOccurrence[] = [
+    { id: 'o1', habitId: 'h-streak', date: '2026-12-10', status: 'completed', completedQuantity: 1, completedDuration: 0, updatedAt: '' },
+    { id: 'o2', habitId: 'h-streak', date: '2026-12-11', status: 'completed', completedQuantity: 1, completedDuration: 0, updatedAt: '' },
+    { id: 'o3', habitId: 'h-streak', date: '2026-12-12', status: 'skipped', completedQuantity: 0, completedDuration: 0, updatedAt: '' },
+    { id: 'o4', habitId: 'h-streak', date: '2026-12-13', status: 'completed', completedQuantity: 1, completedDuration: 0, updatedAt: '' },
+  ];
+
+  const streak = calculateHabitStreak(habit, occurrences, '2026-12-13');
+  assert.equal(streak.currentStreak, 3, 'Skipped day on Dec 12 should not break 3-day streak');
+  assert.equal(streak.bestStreak, 3);
+
+  const consistency = calculate7DayHabitConsistency(habit, occurrences, '2026-12-13');
+  assert.equal(consistency.scheduledDays, 6, 'Skipped day excluded from 7-day scheduled denominator');
+  assert.equal(consistency.completedDays, 3);
+  assert.equal(consistency.rate, 50);
+});
+
+test('time session local-date matching handles late-evening local timestamps across UTC midnight', () => {
+  // Construct a late-evening local timestamp (23:15 local time on 2026-12-13)
+  const lateLocal = new Date(2026, 11, 13, 23, 15, 0, 0);
+  const lateIso = lateLocal.toISOString();
+
+  assert.equal(getTimeSessionLocalDate(lateIso), '2026-12-13');
+
+  const session: TimeSession = {
+    id: 'sess-late',
+    title: 'Late Night Coding',
+    category: 'Coding',
+    startTime: lateIso,
+    durationMinutes: 45,
+    isManual: false,
+    createdAt: lateIso,
+  };
+
+  const dayMetrics = calculateCreditedWorkingTime('2026-12-13', [], [session], []);
+  assert.equal(dayMetrics.totalTrackedMinutes, 45);
+
+  const periodMetrics = calculatePeriodWorkingTime('2026-12-13', '2026-12-13', [], [session], []);
+  assert.equal(periodMetrics.totalTrackedMinutes, 45);
 });

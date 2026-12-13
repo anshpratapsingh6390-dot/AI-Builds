@@ -6,14 +6,16 @@ export interface TodayHabitRowProps {
   habit: Habit;
   occurrence?: HabitOccurrence;
   streak: number;
-  onActivate: (habit: Habit) => void;
+  onToggle: (habit: Habit) => void;
+  onLog?: (habit: Habit) => void;
 }
 
 export const TodayHabitRow = React.memo(function TodayHabitRow({
   habit,
   occurrence,
   streak,
-  onActivate,
+  onToggle,
+  onLog,
 }: TodayHabitRowProps) {
   const isDone = occurrence?.status === 'completed';
   const isPartial = occurrence?.status === 'partial';
@@ -30,25 +32,37 @@ export const TodayHabitRow = React.memo(function TodayHabitRow({
     prevDoneRef.current = isDone;
   }, [isDone]);
 
+  const currentLogged = occurrence
+    ? habit.targetType === 'duration'
+      ? occurrence.completedDuration || occurrence.completedQuantity
+      : occurrence.completedQuantity || occurrence.completedDuration
+    : 0;
+
   const progressText =
     habit.targetType !== 'binary'
       ? isPartial && occurrence
-        ? `${habit.targetType === 'duration' ? occurrence.completedDuration : occurrence.completedQuantity} of ${habit.targetQuantity} ${habit.unitOfMeasurement}`
+        ? `${currentLogged} of ${habit.targetQuantity} ${habit.unitOfMeasurement}`
         : `${habit.targetQuantity} ${habit.unitOfMeasurement}`
       : null;
+
+  const handleTitleClick = () => {
+    if (habit.targetType !== 'binary' && onLog) {
+      onLog(habit);
+    } else {
+      onToggle(habit);
+    }
+  };
 
   return (
     <div className="group flex items-center justify-between gap-3 py-2.5">
       <div className="flex items-center gap-2 min-w-0 flex-1">
         <button
           type="button"
-          onClick={() => onActivate(habit)}
+          onClick={() => onToggle(habit)}
           aria-label={
-            habit.targetType === 'binary'
-              ? isDone
-                ? `Unmark habit ${habit.name}`
-                : `Complete habit ${habit.name}`
-              : `Log progress for ${habit.name}`
+            isDone
+              ? `Unmark habit ${habit.name}`
+              : `Complete habit ${habit.name}`
           }
           aria-pressed={isDone}
           className="min-w-[44px] min-h-[44px] -ml-2.5 flex items-center justify-center rounded-control shrink-0 focus-visible:outline-2"
@@ -72,7 +86,7 @@ export const TodayHabitRow = React.memo(function TodayHabitRow({
 
         <button
           type="button"
-          onClick={() => onActivate(habit)}
+          onClick={handleTitleClick}
           className="min-w-0 flex-1 text-left py-1 rounded-chip"
         >
           <span
@@ -94,7 +108,17 @@ export const TodayHabitRow = React.memo(function TodayHabitRow({
         </button>
       </div>
 
-      <div className="shrink-0 text-xs text-ink-soft tnum whitespace-nowrap">
+      <div className="flex items-center gap-2 shrink-0 text-xs text-ink-soft tnum whitespace-nowrap">
+        {habit.targetType !== 'binary' && onLog && (
+          <button
+            type="button"
+            onClick={() => onLog(habit)}
+            aria-label={`Log progress for ${habit.name}`}
+            className="min-h-[32px] px-2 rounded-chip text-xs font-medium text-ink-soft hover:text-ink hover:bg-rail transition-colors"
+          >
+            Log
+          </button>
+        )}
         {isSkipped ? (
           <span>Skipped</span>
         ) : streak > 0 ? (

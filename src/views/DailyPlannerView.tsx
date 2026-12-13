@@ -1,4 +1,5 @@
 import React, { startTransition, useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CalendarDays,
   Plus,
@@ -1253,39 +1254,50 @@ export const DailyPlannerView: React.FC = React.memo(() => {
         </div>
       </div>
 
-      {/* Add / Edit Block Modal */}
-      {isAddingBlock && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+      {/* Add / Edit Block Modal (portaled to document.body so it always centers in the viewport at any scroll depth) */}
+      {isAddingBlock &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="sheet-in w-full max-w-lg max-h-[90vh] overflow-y-auto bg-neutral-900 border border-neutral-800 rounded-2xl p-6 shadow-2xl space-y-4"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="planner-modal-title"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setIsAddingBlock(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setIsAddingBlock(false);
+            }}
           >
-            <div className="flex items-center justify-between">
-              <h3 id="planner-modal-title" className="text-lg font-bold text-neutral-100">
-                {editingBlock ? 'Edit Schedule Activity' : 'Schedule Activity'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setIsAddingBlock(false)}
-                aria-label="Close schedule activity modal"
-                className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800 transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            <div
+              className="sheet-in w-full max-w-lg max-h-[calc(100vh-2rem)] overflow-y-auto bg-neutral-900 border border-neutral-800 rounded-2xl p-6 shadow-2xl space-y-4"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="planner-modal-title"
+            >
+              <div className="flex items-center justify-between">
+                <h3 id="planner-modal-title" className="text-lg font-bold text-neutral-100">
+                  {editingBlock ? 'Edit Schedule Activity' : 'Schedule Activity'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setIsAddingBlock(false)}
+                  aria-label="Close schedule activity modal"
+                  className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800 transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
-            <form onSubmit={handleSaveBlock} className="space-y-4">
-              <div>
-                <label htmlFor="planner-activity-title" className="block text-xs font-semibold text-neutral-300 mb-1">
-                  Activity Title *
-                </label>
-                <input
-                  id="planner-activity-title"
-                  type="text"
-                  required
-                  value={title}
+              <form onSubmit={handleSaveBlock} className="space-y-4">
+                <div>
+                  <label htmlFor="planner-activity-title" className="block text-xs font-semibold text-neutral-300 mb-1">
+                    Activity Title *
+                  </label>
+                  <input
+                    id="planner-activity-title"
+                    type="text"
+                    required
+                    autoFocus
+                    value={title}
                   onChange={(e) => {
                     const nextTitle = e.target.value;
                     setTitle(nextTitle);
@@ -1713,7 +1725,8 @@ export const DailyPlannerView: React.FC = React.memo(() => {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Delete Confirmation */}

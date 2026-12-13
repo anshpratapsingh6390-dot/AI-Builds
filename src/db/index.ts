@@ -346,13 +346,16 @@ export async function initializeDatabase(): Promise<void> {
       },
     ]);
 
-    // 5. Starter Time Sessions
+    // 5. Starter Time Sessions (stored in local time ISO so they always map to todayStr in any timezone)
+    const localSessionIso = (hour: number, minute: number) =>
+      new Date(y, today.getMonth(), today.getDate(), hour, minute, 0, 0).toISOString();
+
     await db.timeSessions.bulkPut([
       {
         id: 'session-1',
         title: 'Morning Workout',
-        startTime: `${todayStr}T07:30:00Z`,
-        endTime: `${todayStr}T08:15:00Z`,
+        startTime: localSessionIso(7, 30),
+        endTime: localSessionIso(8, 15),
         durationMinutes: 45,
         category: 'Exercise',
         linkedHabitId: 'habit-seed-exercise',
@@ -362,8 +365,8 @@ export async function initializeDatabase(): Promise<void> {
       {
         id: 'session-2',
         title: 'DSA: Graphs & Shortest Path',
-        startTime: `${todayStr}T09:00:00Z`,
-        endTime: `${todayStr}T10:30:00Z`,
+        startTime: localSessionIso(9, 0),
+        endTime: localSessionIso(10, 30),
         durationMinutes: 90,
         category: 'Coding',
         linkedTaskId: 'task-seed-1',

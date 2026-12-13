@@ -5,7 +5,7 @@ import type { Habit, HabitOccurrence, HabitOccurrenceStatus } from '../types';
 import { calculateHabitStreak, isHabitScheduledOnDate } from '../utils/rules';
 import { addDays, formatDateIso, getTodayDateString, parseDate } from '../utils/dateUtils';
 import { occurrenceScore } from '../design/analytics';
-import { buildHabitStrip } from '../design/uiHelpers';
+import { buildHabitStrip, formatShortDayHint } from '../design/uiHelpers';
 import { SegmentedTabs } from '../design/SegmentedTabs';
 import { HabitConsistencyRow } from '../components/habits/HabitConsistencyRow';
 import { HabitDetailDrawer } from '../components/habits/HabitDetailDrawer';
@@ -37,12 +37,16 @@ export const HabitsView: React.FC = React.memo(() => {
     timeSessions,
     milestones,
     settings,
+    selectedDate,
     addHabit,
     updateHabit,
     recordHabitOccurrence,
   } = useLifeOS();
 
   const todayStr = getTodayDateString();
+  const activeDate = selectedDate || todayStr;
+  const isViewingToday = activeDate === todayStr;
+  const activeDateLabel = isViewingToday ? 'Today' : formatShortDayHint(activeDate);
   const [windowDays, setWindowDays] = useState<WindowDays>('30');
   const [showArchived, setShowArchived] = useState(false);
 
@@ -75,14 +79,14 @@ export const HabitsView: React.FC = React.memo(() => {
     return map;
   }, [occurrences]);
 
-  // Today scheduled habits, streaks, and summary sentence
+  // Active day scheduled habits, streaks, and summary sentence
   const { todayRows, summarySentence } = useMemo(() => {
     const streakMap = new Map<string, ReturnType<typeof calculateHabitStreak>>();
     let longestHabitName: string | null = null;
     let longestStreakDays = 0;
 
     for (const h of activeHabits) {
-      const s = calculateHabitStreak(h, occurrences, todayStr);
+      const s = calculateHabitStreak(h, occurrences, activeDate);
       streakMap.set(h.id, s);
       if (s.currentStreak > longestStreakDays) {
         longestStreakDays = s.currentStreak;
@@ -91,9 +95,9 @@ export const HabitsView: React.FC = React.memo(() => {
     }
 
     const scheduledToday = activeHabits
-      .filter((h) => isHabitScheduledOnDate(h, todayStr))
+      .filter((h) => isHabitScheduledOnDate(h, activeDate))
       .map((habit) => {
-        const occ = occurrenceMap.get(`${habit.id}:${todayStr}`);
+        const occ = occurrenceMap.get(`${habit.id}:${activeDate}`);
         const score = occurrenceScore(habit, occ);
         const streak = streakMap.get(habit.id) ?? {
           currentStreak: 0,
@@ -105,6 +109,7 @@ export const HabitsView: React.FC = React.memo(() => {
 
     const nonSkippedToday = scheduledToday.filter((r) => r.occ?.status !== 'skipped');
     const completedToday = nonSkippedToday.filter((r) => r.occ?.status === 'completed').length;
+    const daySuffix = isViewingToday ? 'today' : `on ${activeDateLabel}`;
 
     let sentence: string;
     if (activeHabits.length === 0) {
@@ -112,12 +117,12 @@ export const HabitsView: React.FC = React.memo(() => {
     } else if (nonSkippedToday.length === 0) {
       sentence =
         scheduledToday.length > 0
-          ? 'All habits scheduled for today are skipped.'
-          : 'No habits are scheduled for today.';
+          ? `All habits scheduled ${daySuffix} are skipped.`
+          : `No habits are scheduled ${daySuffix}.`;
     } else {
       const base = `You kept ${completedToday} of ${nonSkippedToday.length} ${
         nonSkippedToday.length === 1 ? 'habit' : 'habits'
-      } today.`;
+      } ${daySuffix}.`;
       const streakPart =
         longestHabitName && longestStreakDays > 0
           ? ` The longest streak is ${longestHabitName} at ${longestStreakDays} ${
@@ -128,7 +133,7 @@ export const HabitsView: React.FC = React.memo(() => {
     }
 
     return { todayRows: scheduledToday, summarySentence: sentence };
-  }, [activeHabits, occurrences, occurrenceMap, todayStr]);
+  }, [activeHabits, occurrences, occurrenceMap, activeDate, isViewingToday, activeDateLabel]);
 
   // Track habits that transition to completed after initial mount so .check-pop never fires on first paint.
   useEffect(() => {
@@ -215,23 +220,27 @@ export const HabitsView: React.FC = React.memo(() => {
   const handleOpenSkipToday = useCallback(
     (habit: Habit) => {
       returnFocusRef.current = document.activeElement as HTMLElement | null;
-      setDayDetail({ habitId: habit.id, date: todayStr, mode: 'skip' });
+      setDayDetail({ habitId: habit.id, date: activeDate, mode: 'skip' });
     },
-    [todayStr]
+    [activeDate]
   );
 
   const handleTodayToggle = useCallback(
     (habit: Habit, occ?: HabitOccurrence) => {
-      if (habit.targetType !== 'binary') {
-        returnFocusRef.current = document.activeElement as HTMLElement | null;
-        setDayDetail({ habitId: habit.id, date: todayStr, mode: 'default' });
-        return;
-      }
       const isDone = occ?.status === 'completed';
+      const isDuration = habit.targetType === 'duration';
+      const fullTarget = habit.targetQuantity || 1;
       const nextStatus: HabitOccurrenceStatus = isDone ? 'missed' : 'completed';
-      void recordHabitOccurrence(habit.id, todayStr, nextStatus, isDone ? 0 : 1, 0, occ?.notes);
+      void recordHabitOccurrence(
+        habit.id,
+        activeDate,
+        nextStatus,
+        isDone ? 0 : isDuration ? 0 : fullTarget,
+        isDone ? 0 : isDuration ? fullTarget : 0,
+        isDone ? '' : occ?.notes
+      );
     },
-    [recordHabitOccurrence, todayStr]
+    [recordHabitOccurrence, activeDate]
   );
 
   const handleSaveHabit = useCallback(
@@ -302,12 +311,12 @@ export const HabitsView: React.FC = React.memo(() => {
               id="habits-today-heading"
               className="font-display text-lg font-semibold text-ink"
             >
-              Today
+              {activeDateLabel}
             </h2>
 
             {todayRows.length === 0 ? (
               <p className="text-sm text-ink-soft py-4 border-y border-line">
-                No habits scheduled for today.
+                No habits scheduled {isViewingToday ? 'for today' : `for ${activeDateLabel}`}.
               </p>
             ) : (
               <ul className="divide-y divide-line border-y border-line">
@@ -400,7 +409,7 @@ export const HabitsView: React.FC = React.memo(() => {
                         {habit.targetType !== 'binary' && (
                           <button
                             type="button"
-                            onClick={() => handleSelectCell(habit, todayStr)}
+                            onClick={() => handleSelectCell(habit, activeDate)}
                             className="min-h-[36px] px-2.5 py-1 rounded-control text-xs font-medium text-ink-soft hover:text-ink hover:bg-rail transition-colors"
                           >
                             Log
@@ -411,7 +420,7 @@ export const HabitsView: React.FC = React.memo(() => {
                           onClick={() => handleOpenSkipToday(habit)}
                           className="min-h-[36px] px-2.5 py-1 rounded-control text-xs font-medium text-ink-soft hover:text-ink hover:bg-rail transition-colors"
                         >
-                          {isSkipped ? 'Edit skip' : 'Skip today'}
+                          {isSkipped ? 'Edit skip' : isViewingToday ? 'Skip today' : 'Skip day'}
                         </button>
                       </div>
                     </li>

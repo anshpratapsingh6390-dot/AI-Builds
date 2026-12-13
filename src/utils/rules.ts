@@ -15,6 +15,51 @@ import {
 import { formatDateIso, parseDate, timeToMinutes, calculateScheduleDuration, getTodayDateString } from './dateUtils';
 
 /**
+ * Extracts the LOCAL YYYY-MM-DD date of a TimeSession's startTime ISO string.
+ * Prevents evening sessions (whose UTC timestamp falls on the next day) from
+ * vanishing from today's Working Time and Time Log.
+ */
+export function getTimeSessionLocalDate(startTime?: string | null): string {
+  if (!startTime) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(startTime)) return startTime;
+  const parsed = new Date(startTime);
+  if (!Number.isNaN(parsed.getTime())) {
+    return formatDateIso(parsed);
+  }
+  return startTime.slice(0, 10);
+}
+
+/**
+ * Computes proportional completion weight (0..1) for a habit occurrence, or null if skipped.
+ * Mirrors occurrenceScore in src/design/analytics.ts so Today KPIs and Progress agree.
+ */
+export function getHabitOccurrenceCredit(habit: Habit, occ?: HabitOccurrence): number | null {
+  if (!occ) return 0;
+  switch (occ.status) {
+    case 'completed':
+      return 1;
+    case 'skipped':
+      return null;
+    case 'missed':
+      return 0;
+    case 'partial': {
+      const target = habit.targetQuantity || 0;
+      if (target > 0 && habit.targetType === 'duration') {
+        const val = occ.completedDuration || occ.completedQuantity || 0;
+        return Math.max(0, Math.min(1, val / target));
+      }
+      if (target > 0 && (habit.targetType === 'quantity' || habit.targetType === 'count')) {
+        const val = occ.completedQuantity || occ.completedDuration || 0;
+        return Math.max(0, Math.min(1, val / target));
+      }
+      return 0.5;
+    }
+    default:
+      return 0;
+  }
+}
+
+/**
  * Checks if a habit is scheduled on a given date.
  */
 export function isHabitScheduledOnDate(habit: Habit, dateStr: string): boolean {
@@ -86,14 +131,15 @@ export function calculateHabitStreak(
     if (scheduled) {
       const occ = occMap.get(dStr);
       const isCompleted = occ && occ.status === 'completed';
+      const isSkipped = occ && occ.status === 'skipped';
 
       if (dStr === referenceDateStr && !checkedToday) {
         checkedToday = true;
         if (isCompleted) {
           currentStreak++;
         }
-        // If not completed today, we don't break the streak yet, today is still in progress
-      } else {
+        // If not completed or skipped today, we don't break the streak yet
+      } else if (!isSkipped) {
         if (isCompleted) {
           currentStreak++;
         } else {
@@ -102,7 +148,7 @@ export function calculateHabitStreak(
         }
       }
     }
-    // If not scheduled, skip day without breaking streak
+    // If not scheduled or skipped, continue without breaking streak
     curr.setDate(curr.getDate() - 1);
   }
 
@@ -120,6 +166,8 @@ export function calculateHabitStreak(
         if (runningStreak > bestStreak) {
           bestStreak = runningStreak;
         }
+      } else if (occ && occ.status === 'skipped') {
+        // Skipped days are neutral and do not break an active streak
       } else {
         runningStreak = 0;
       }
@@ -180,11 +228,10 @@ export function calculate7DayHabitConsistency(
     const isPartial = occ?.status === 'partial';
 
     if (isScheduled) {
-      scheduledDays++;
-      if (isCompleted) {
-        completedWeight += 1;
-      } else if (isPartial) {
-        completedWeight += 0.5;
+      const credit = getHabitOccurrenceCredit(habit, occ);
+      if (credit !== null) {
+        scheduledDays++;
+        completedWeight += credit;
       }
     }
 
@@ -295,9 +342,9 @@ export function calculateCreditedWorkingTime(
     (b) => b.date === dateStr && b.status !== 'cancelled'
   );
 
-  // 2. Filter time sessions for dateStr
+  // 2. Filter time sessions for dateStr (using local date so evening sessions don't cross UTC midnight)
   const daySessions = timeSessions.filter((s) => {
-    if (s.startTime && s.startTime.startsWith(dateStr)) return true;
+    if (s.startTime && getTimeSessionLocalDate(s.startTime) === dateStr) return true;
     if ((s as any).date && (s as any).date === dateStr) return true;
     return false;
   });
@@ -459,7 +506,7 @@ export function calculatePeriodWorkingTime(
     if (b.date >= startDateStr && b.date <= endDateStr) dates.add(b.date);
   });
   timeSessions.forEach((s) => {
-    const d = s.startTime.slice(0, 10);
+    const d = getTimeSessionLocalDate(s.startTime);
     if (d >= startDateStr && d <= endDateStr) dates.add(d);
   });
 
@@ -585,16 +632,26 @@ export function calculateHabitCompletionRate(
     }
   }
 
+  let eligibleCount = 0;
+  let totalWeight = 0;
   let completedCount = 0;
   for (const h of scheduled) {
     const occ = occMap.get(h.id);
-    if (occ && (occ.status === 'completed' || occ.status === 'partial')) {
-      completedCount += occ.status === 'completed' ? 1 : 0.5;
+    const credit = getHabitOccurrenceCredit(h, occ);
+    if (credit === null) continue; // Skipped habits stay out of the rate denominator
+    eligibleCount++;
+    totalWeight += credit;
+    if (occ?.status === 'completed') {
+      completedCount++;
     }
   }
 
-  const rate = Math.round((completedCount / scheduled.length) * 100);
-  return { rate, scheduledCount: scheduled.length, completedCount: Math.floor(completedCount) };
+  if (eligibleCount === 0) {
+    return { rate: null, scheduledCount: 0, completedCount: 0 };
+  }
+
+  const rate = Math.round((totalWeight / eligibleCount) * 100);
+  return { rate, scheduledCount: eligibleCount, completedCount };
 }
 
 /**
@@ -1036,8 +1093,8 @@ export function calculateGoalProgress(
           continue;
         }
 
-        // Check date window
-        const sessionDate = s.startTime.slice(0, 10);
+        // Check date window (using local date)
+        const sessionDate = getTimeSessionLocalDate(s.startTime);
         if (goal.startDate && sessionDate < goal.startDate) continue;
         if (goal.targetDate && sessionDate > goal.targetDate) continue;
 
@@ -1760,7 +1817,7 @@ export function analyzeGoalFailure(
   });
 
   relevantSessions.forEach((s) => {
-    const d = s.startTime.slice(0, 10);
+    const d = getTimeSessionLocalDate(s.startTime);
     workDates.add(d);
     totalActualMinutes += s.durationMinutes || 0;
   });

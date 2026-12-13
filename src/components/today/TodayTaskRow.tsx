@@ -43,6 +43,7 @@ export const TodayTaskRow = React.memo(function TodayTaskRow({
 
   const handleCheck = () => {
     if (!isDone) {
+      if (popping) return;
       setPopping(true);
       window.setTimeout(() => {
         onToggle(task.id);

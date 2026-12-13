@@ -218,7 +218,7 @@ const QuickAddModalContent: React.FC = () => {
       category: habitCategory,
       icon: 'sparkles',
       color: '#6366f1',
-      startDate: getTodayDateString(),
+      startDate: selectedDate < getTodayDateString() ? selectedDate : getTodayDateString(),
       frequency: habitFrequency,
       selectedWeekdays: derivedWeekdays,
       targetType: habitTargetType,
@@ -300,7 +300,9 @@ const QuickAddModalContent: React.FC = () => {
   const handleSubmitTime = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!timeTitle.trim()) return;
-    const startTimeIso = `${timeDate}T12:00:00Z`;
+    const localNoon = parseDate(timeDate);
+    localNoon.setHours(12, 0, 0, 0);
+    const startTimeIso = localNoon.toISOString();
     await recordManualTime({
       title: timeTitle.trim(),
       startTime: startTimeIso,

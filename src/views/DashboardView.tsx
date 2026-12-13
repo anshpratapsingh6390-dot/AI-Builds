@@ -401,24 +401,26 @@ export const DashboardView: React.FC<DashboardViewProps> = React.memo(({ onNavig
     setMoveSubject({ kind: 'block', block });
   }, []);
 
-  const handleActivateHabit = useCallback(
+  const handleToggleHabit = useCallback(
     (habit: Habit) => {
-      if (habit.targetType === 'binary') {
-        const occ = occMap.get(habit.id);
-        const isDone = occ?.status === 'completed';
-        void recordHabitOccurrence(
-          habit.id,
-          selectedDate,
-          isDone ? 'missed' : 'completed',
-          isDone ? 0 : habit.targetQuantity,
-          0
-        );
-      } else {
-        setHabitLogTarget(habit);
-      }
+      const occ = occMap.get(habit.id);
+      const isDone = occ?.status === 'completed';
+      const isDuration = habit.targetType === 'duration';
+      const fullTarget = habit.targetQuantity || 1;
+      void recordHabitOccurrence(
+        habit.id,
+        selectedDate,
+        isDone ? 'missed' : 'completed',
+        isDone ? 0 : isDuration ? 0 : fullTarget,
+        isDone ? 0 : isDuration ? fullTarget : 0
+      );
     },
     [occMap, recordHabitOccurrence, selectedDate]
   );
+
+  const handleLogHabit = useCallback((habit: Habit) => {
+    setHabitLogTarget(habit);
+  }, []);
 
   const handleCatchUpMove = useCallback(
     (item: CatchUpItem) => {
@@ -943,7 +945,8 @@ export const DashboardView: React.FC<DashboardViewProps> = React.memo(({ onNavig
                     habit={habit}
                     occurrence={occMap.get(habit.id)}
                     streak={habitStreakMap.get(habit.id) ?? 0}
-                    onActivate={handleActivateHabit}
+                    onToggle={handleToggleHabit}
+                    onLog={handleLogHabit}
                   />
                 ))}
               </div>

@@ -2,8 +2,8 @@ import React, { type CSSProperties, useEffect, useMemo, useState } from 'react';
 import { Play, Pause, Square, RotateCcw, Plus, Edit2, Trash2 } from 'lucide-react';
 import { useLifeOS, useTimerElapsed } from '../context/LifeOSContext';
 import { TimeSession } from '../types';
-import { formatDuration } from '../utils/dateUtils';
-import { calculateCreditedWorkingTime } from '../utils/rules';
+import { formatDuration, parseDate } from '../utils/dateUtils';
+import { calculateCreditedWorkingTime, getTimeSessionLocalDate } from '../utils/rules';
 import { formatShortDayHint } from '../design/uiHelpers';
 import { useReady } from '../design/useReady';
 
@@ -82,7 +82,7 @@ export const TimeTrackerView: React.FC = React.memo(() => {
   const daySessions = useMemo(
     () =>
       timeSessions
-        .filter((s) => s.startTime.startsWith(selectedDate))
+        .filter((s) => getTimeSessionLocalDate(s.startTime) === selectedDate)
         .sort((a, b) => b.startTime.localeCompare(a.startTime)),
     [timeSessions, selectedDate]
   );
@@ -120,9 +120,11 @@ export const TimeTrackerView: React.FC = React.memo(() => {
   const handleSaveManual = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!manualTitle.trim()) return;
+    const localNoon = parseDate(manualDate);
+    localNoon.setHours(12, 0, 0, 0);
     await recordManualTime({
       title: manualTitle.trim(),
-      startTime: `${manualDate}T12:00:00Z`,
+      startTime: localNoon.toISOString(),
       durationMinutes: Number(manualMinutes) || 15,
       category: manualCategory,
       linkedTaskId: manualTaskId || undefined,
