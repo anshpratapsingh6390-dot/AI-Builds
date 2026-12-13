@@ -1,27 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Clock,
-  Play,
-  Pause,
-  Square,
-  RotateCcw,
-  Plus,
-  Tag,
-  Target,
-  Repeat,
-  CheckSquare,
-  Layers,
-  Calendar,
-  AlertCircle,
-  FileText,
-  Edit2,
-  Trash2,
-} from 'lucide-react';
+import React, { type CSSProperties, useEffect, useMemo, useState } from 'react';
+import { Play, Pause, Square, RotateCcw, Plus, Edit2, Trash2 } from 'lucide-react';
 import { useLifeOS, useTimerElapsed } from '../context/LifeOSContext';
 import { TimeSession } from '../types';
-import { formatDuration, getTodayDateString, parseDate } from '../utils/dateUtils';
+import { formatDuration } from '../utils/dateUtils';
 import { calculateCreditedWorkingTime } from '../utils/rules';
-import { StatCard } from '../components/StatCard';
+import { formatShortDayHint } from '../design/uiHelpers';
+import { useReady } from '../design/useReady';
 
 const LiveStopwatchDigits = React.memo(function LiveStopwatchDigits() {
   const timerElapsedSeconds = useTimerElapsed();
@@ -30,12 +14,12 @@ const LiveStopwatchDigits = React.memo(function LiveStopwatchDigits() {
   const s = String(timerElapsedSeconds % 60).padStart(2, '0');
 
   return (
-    <div className="flex items-center justify-center font-mono text-5xl sm:text-7xl font-extrabold tracking-tighter text-neutral-100 select-none tabular-nums">
-      <span className="w-20 sm:w-28 text-center">{h}</span>
-      <span className="text-neutral-600">:</span>
-      <span className="w-20 sm:w-28 text-center">{m}</span>
-      <span className="text-neutral-600">:</span>
-      <span className="w-20 sm:w-28 text-center text-indigo-400">{s}</span>
+    <div className="flex items-center justify-center font-display text-[44px] sm:text-[56px] font-semibold tracking-tight text-ink select-none tnum">
+      <span>{h}</span>
+      <span className="text-ink-soft mx-1">:</span>
+      <span>{m}</span>
+      <span className="text-ink-soft mx-1">:</span>
+      <span className="text-brand-400">{s}</span>
     </div>
   );
 });
@@ -45,7 +29,7 @@ const LiveElapsedMinutesLabel = React.memo(function LiveElapsedMinutesLabel() {
   return <>{formatDuration(Math.max(1, Math.round(timerElapsedSeconds / 60)))}</>;
 });
 
-export const TimeTrackerView: React.FC = () => {
+export const TimeTrackerView: React.FC = React.memo(() => {
   const {
     timeSessions,
     scheduleBlocks,
@@ -65,7 +49,6 @@ export const TimeTrackerView: React.FC = () => {
     deleteTimeSession,
   } = useLifeOS();
 
-  // Active timer configuration state (when starting a new session)
   const [timerTitle, setTimerTitle] = useState('');
   const [timerCategory, setTimerCategory] = useState(categories[0]?.name || 'Work');
   const [timerTaskId, setTimerTaskId] = useState('');
@@ -74,7 +57,6 @@ export const TimeTrackerView: React.FC = () => {
   const [stopNotes, setStopNotes] = useState('');
   const [showStopModal, setShowStopModal] = useState(false);
 
-  // Manual log state
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
   const [manualTitle, setManualTitle] = useState('');
   const [manualMinutes, setManualMinutes] = useState(45);
@@ -88,7 +70,6 @@ export const TimeTrackerView: React.FC = () => {
   const [manualGoalId, setManualGoalId] = useState('');
   const [manualNotes, setManualNotes] = useState('');
 
-  // Edit session state
   const [editingSession, setEditingSession] = useState<TimeSession | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editMinutes, setEditMinutes] = useState(30);
@@ -96,8 +77,8 @@ export const TimeTrackerView: React.FC = () => {
   const [editTaskId, setEditTaskId] = useState('');
   const [editGoalId, setEditGoalId] = useState('');
   const [editNotes, setEditNotes] = useState('');
+  const ready = useReady();
 
-  // Filter sessions for selected date
   const daySessions = useMemo(
     () =>
       timeSessions
@@ -106,30 +87,23 @@ export const TimeTrackerView: React.FC = () => {
     [timeSessions, selectedDate]
   );
 
-  // Unified working time metrics (matches Dashboard & Daily Planner)
   const workingTimeMetrics = useMemo(
     () => calculateCreditedWorkingTime(selectedDate, scheduleBlocks, timeSessions, tasks),
     [selectedDate, scheduleBlocks, timeSessions, tasks]
   );
 
-  const dayBlocks = useMemo(
-    () =>
-      scheduleBlocks.filter(
-        (b) => b.date === selectedDate && b.status !== 'cancelled' && b.includeInWorkingTime !== false
-      ),
-    [scheduleBlocks, selectedDate]
-  );
   const totalTrackedMinutes = workingTimeMetrics.totalTrackedMinutes;
   const totalPlannedMinutes = workingTimeMetrics.totalPlannedMinutes;
   const varianceMinutes = workingTimeMetrics.varianceMinutes;
-
-  // Breakdown by category from unified working time
   const categoryMinutesMap = workingTimeMetrics.categoryBreakdown;
+
+  const taskTitleMap = useMemo(() => new Map(tasks.map((t) => [t.id, t.title])), [tasks]);
+  const goalTitleMap = useMemo(() => new Map(goals.map((g) => [g.id, g.title])), [goals]);
 
   const handleStartNewSession = (e: React.FormEvent) => {
     e.preventDefault();
     startTimer({
-      title: timerTitle.trim() || 'Deep Work Session',
+      title: timerTitle.trim() || 'Focus session',
       category: timerCategory,
       linkedTaskId: timerTaskId || undefined,
       linkedHabitId: timerHabitId || undefined,
@@ -163,113 +137,108 @@ export const TimeTrackerView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 pb-12 animate-in fade-in duration-200">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-400">
-            <Clock className="w-3.5 h-3.5" />
-            <span>High-Precision Execution Clock</span>
-          </div>
-          <h1 className="text-2xl font-extrabold text-neutral-100 mt-0.5">Time Tracker</h1>
-          <p className="text-xs text-neutral-400">
-            Compare planned vs actual hours. Single source of truth links time to tasks and goals without duplicate counting.
+    <div className="space-y-8 pb-12 max-w-[960px]">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="font-display text-[28px] sm:text-[34px] font-semibold tracking-tight text-ink leading-tight">
+            Time log
+          </h1>
+          <p className="text-[15px] text-ink-soft tnum">
+            {formatShortDayHint(selectedDate)} · {formatDuration(totalTrackedMinutes)} tracked of{' '}
+            {formatDuration(totalPlannedMinutes)} planned
+            {totalPlannedMinutes > 0
+              ? ` (${varianceMinutes >= 0 ? '+' : ''}${formatDuration(varianceMinutes)})`
+              : ''}
+            .
           </p>
         </div>
 
         <button
+          type="button"
           onClick={() => setIsManualModalOpen(true)}
-          className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-neutral-700 text-neutral-200 hover:text-white text-xs font-semibold shadow-xs transition-colors self-start sm:self-auto"
+          className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-control border border-line bg-panel hover:bg-rail text-ink text-sm font-medium transition-colors self-start"
         >
-          <Plus className="w-4 h-4 text-indigo-400" />
-          <span>Manual Entry</span>
+          <Plus className="w-4 h-4 text-brand-400" />
+          <span>Log time</span>
         </button>
       </div>
 
-      {/* Hero Stopwatch Card */}
-      <div className="p-6 sm:p-8 rounded-3xl bg-neutral-900/90 border border-neutral-800 relative overflow-hidden shadow-2xl">
-        <div className="max-w-2xl mx-auto flex flex-col items-center text-center space-y-6">
-          {/* Active status indicator */}
-          <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-neutral-950 border border-neutral-800 text-xs">
-            <span className="relative flex h-2 w-2">
-              {activeTimer && !activeTimer.isPaused && (
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              )}
-              <span
-                className={`relative inline-flex rounded-full h-2 w-2 ${
-                  activeTimer && !activeTimer.isPaused
-                    ? 'bg-emerald-500'
-                    : activeTimer?.isPaused
-                    ? 'bg-amber-500'
-                    : 'bg-neutral-600'
-                }`}
-              ></span>
-            </span>
-            <span className="font-semibold text-neutral-300">
+      {/* Single raised Stopwatch Panel */}
+      <div className="surface p-6 sm:p-7">
+        <div className="max-w-2xl mx-auto flex flex-col items-center text-center space-y-5">
+          <p className="inline-flex items-center gap-2 text-xs font-medium text-ink-soft">
+            {activeTimer && !activeTimer.isPaused && (
+              <span className="live-dot w-2 h-2 rounded-full bg-brand-400" aria-hidden="true" />
+            )}
+            <span>
               {activeTimer && !activeTimer.isPaused
-                ? `Recording: ${activeTimer.title}`
+                ? `Tracking: ${activeTimer.title}`
                 : activeTimer?.isPaused
-                ? 'Session Paused'
-                : 'Ready to Record'}
+                ? `Paused: ${activeTimer.title}`
+                : 'Ready to track'}
             </span>
-          </div>
+          </p>
 
-          {/* Large Digital Clock Face (isolated tick) */}
           <LiveStopwatchDigits />
 
-          {/* Stopwatch Controls */}
           {activeTimer ? (
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
               {activeTimer.isPaused ? (
                 <button
+                  type="button"
                   onClick={resumeTimer}
-                  className="flex items-center gap-2 px-6 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-md shadow-emerald-950 transition-all hover:scale-[1.02]"
+                  className="min-h-[40px] inline-flex items-center gap-2 px-5 py-2 rounded-control bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm transition-colors"
                 >
-                  <Play className="w-4 h-4 fill-current" />
-                  <span>Resume Timer</span>
+                  <Play className="w-4 h-4" />
+                  <span>Resume</span>
                 </button>
               ) : (
                 <button
+                  type="button"
                   onClick={pauseTimer}
-                  className="flex items-center gap-2 px-6 py-3 rounded-2xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-sm shadow-md shadow-amber-950 transition-all hover:scale-[1.02]"
+                  className="min-h-[40px] inline-flex items-center gap-2 px-5 py-2 rounded-control border border-line bg-canvas hover:bg-rail text-ink font-medium text-sm transition-colors"
                 >
-                  <Pause className="w-4 h-4 fill-current" />
-                  <span>Pause Timer</span>
+                  <Pause className="w-4 h-4" />
+                  <span>Pause</span>
                 </button>
               )}
 
               <button
+                type="button"
                 onClick={() => setShowStopModal(true)}
-                className="flex items-center gap-2 px-6 py-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm shadow-md shadow-rose-950 transition-all hover:scale-[1.02]"
+                className="min-h-[40px] inline-flex items-center gap-2 px-5 py-2 rounded-control bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm transition-colors"
               >
-                <Square className="w-4 h-4 fill-current" />
-                <span>Save Session</span>
+                <Square className="w-3.5 h-3.5" />
+                <span>Stop and save</span>
               </button>
 
               <button
+                type="button"
                 onClick={discardTimer}
-                className="p-3 rounded-2xl bg-neutral-800 hover:bg-neutral-750 text-neutral-400 hover:text-neutral-200 border border-neutral-700 transition-colors"
+                aria-label="Discard session"
                 title="Discard session"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-control border border-line text-ink-soft hover:text-ink hover:bg-rail transition-colors"
               >
-                <RotateCcw className="w-5 h-5" />
+                <RotateCcw className="w-4 h-4" />
               </button>
             </div>
           ) : (
-            /* Start Form */
-            <form onSubmit={handleStartNewSession} className="w-full space-y-4">
-              <div className="flex flex-col sm:flex-row items-center gap-3">
+            <form onSubmit={handleStartNewSession} className="w-full space-y-3">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                 <input
                   type="text"
-                  placeholder="What are you working on right now?"
+                  placeholder="What are you working on?"
                   value={timerTitle}
                   onChange={(e) => setTimerTitle(e.target.value)}
-                  className="w-full sm:flex-1 px-4 py-3 rounded-2xl bg-neutral-950 border border-neutral-800 text-neutral-100 placeholder-neutral-500 text-sm focus:outline-none focus:border-indigo-500"
+                  className="flex-1 px-3.5 py-2.5 rounded-control bg-canvas border border-line text-ink placeholder-ink-soft text-sm focus:outline-none focus:border-brand-400"
                 />
 
                 <select
                   value={timerCategory}
                   onChange={(e) => setTimerCategory(e.target.value)}
-                  className="w-full sm:w-44 px-3 py-3 rounded-2xl bg-neutral-950 border border-neutral-800 text-neutral-300 text-sm focus:outline-none focus:border-indigo-500"
+                  aria-label="Category"
+                  className="sm:w-40 px-3 py-2.5 rounded-control bg-canvas border border-line text-ink text-sm focus:outline-none focus:border-brand-400"
                 >
                   {categories.map((c) => (
                     <option key={c.id} value={c.name}>
@@ -280,132 +249,174 @@ export const TimeTrackerView: React.FC = () => {
 
                 <button
                   type="submit"
-                  className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm shadow-md shadow-indigo-950 transition-all hover:scale-[1.02] shrink-0"
+                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-control bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm transition-colors shrink-0"
                 >
-                  <Play className="w-4 h-4 fill-current" />
-                  <span>Start Clock</span>
+                  <Play className="w-4 h-4" />
+                  <span>Start timer</span>
                 </button>
               </div>
 
-              {/* Interconnect dropdowns */}
-              <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-neutral-400">
-                <div className="flex items-center gap-1.5 bg-neutral-950/60 px-2.5 py-1.5 rounded-xl border border-neutral-850">
-                  <CheckSquare className="w-3.5 h-3.5 text-neutral-500" />
-                  <select
-                    value={timerTaskId}
-                    onChange={(e) => setTimerTaskId(e.target.value)}
-                    className="bg-transparent text-neutral-300 focus:outline-none text-xs"
-                  >
-                    <option value="">Link Task (Optional)</option>
-                    {tasks.filter((t) => t.status !== 'completed').map((t) => (
+              <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+                <select
+                  value={timerTaskId}
+                  onChange={(e) => setTimerTaskId(e.target.value)}
+                  aria-label="Link task"
+                  className="px-2.5 py-1.5 rounded-control bg-canvas border border-line text-ink-soft focus:outline-none focus:border-brand-400"
+                >
+                  <option value="">Link task (optional)</option>
+                  {tasks
+                    .filter((t) => t.status !== 'completed' && t.status !== 'cancelled')
+                    .map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.title}
                       </option>
                     ))}
-                  </select>
-                </div>
+                </select>
 
-                <div className="flex items-center gap-1.5 bg-neutral-950/60 px-2.5 py-1.5 rounded-xl border border-neutral-850">
-                  <Repeat className="w-3.5 h-3.5 text-neutral-500" />
-                  <select
-                    value={timerHabitId}
-                    onChange={(e) => setTimerHabitId(e.target.value)}
-                    className="bg-transparent text-neutral-300 focus:outline-none text-xs"
-                  >
-                    <option value="">Link Habit (Optional)</option>
-                    {habits.map((h) => (
+                <select
+                  value={timerHabitId}
+                  onChange={(e) => setTimerHabitId(e.target.value)}
+                  aria-label="Link habit"
+                  className="px-2.5 py-1.5 rounded-control bg-canvas border border-line text-ink-soft focus:outline-none focus:border-brand-400"
+                >
+                  <option value="">Link habit (optional)</option>
+                  {habits
+                    .filter((h) => !h.isArchived)
+                    .map((h) => (
                       <option key={h.id} value={h.id}>
                         {h.name}
                       </option>
                     ))}
-                  </select>
-                </div>
+                </select>
 
-                <div className="flex items-center gap-1.5 bg-neutral-950/60 px-2.5 py-1.5 rounded-xl border border-neutral-850">
-                  <Target className="w-3.5 h-3.5 text-neutral-500" />
-                  <select
-                    value={timerGoalId}
-                    onChange={(e) => setTimerGoalId(e.target.value)}
-                    className="bg-transparent text-neutral-300 focus:outline-none text-xs"
-                  >
-                    <option value="">Link Goal (Optional)</option>
-                    {goals
-                      .filter((g) => !g.isArchived && g.status !== 'archived')
-                      .map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.title}
-                        </option>
-                      ))}
-                  </select>
-                </div>
+                <select
+                  value={timerGoalId}
+                  onChange={(e) => setTimerGoalId(e.target.value)}
+                  aria-label="Link goal"
+                  className="px-2.5 py-1.5 rounded-control bg-canvas border border-line text-ink-soft focus:outline-none focus:border-brand-400"
+                >
+                  <option value="">Link goal (optional)</option>
+                  {goals
+                    .filter((g) => !g.isArchived && g.status !== 'archived')
+                    .map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.title}
+                      </option>
+                    ))}
+                </select>
               </div>
             </form>
           )}
         </div>
       </div>
 
-      {/* Summary KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard
-          label="Tracked Actual Time"
-          value={formatDuration(totalTrackedMinutes)}
-          subValue={`${daySessions.length} recorded sessions`}
-          icon={<Clock className="w-4 h-4 text-sky-400" />}
-          accentColor="#0ea5e9"
-        />
+      {/* Hairline Sessions Log + Where your time went */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,620px)_minmax(240px,300px)] gap-8 items-start">
+        {/* Sessions list as hairline rows with right-aligned tnum duration */}
+        <section className="space-y-3">
+          <div className="flex items-baseline justify-between">
+            <h2 className="font-display text-lg font-semibold text-ink">
+              Sessions ({daySessions.length})
+            </h2>
+            <span className="text-xs text-ink-soft tnum">{selectedDate}</span>
+          </div>
 
-        <StatCard
-          label="Planned Time (Schedule)"
-          value={formatDuration(totalPlannedMinutes)}
-          subValue={`${dayBlocks.length} planned blocks`}
-          icon={<Calendar className="w-4 h-4 text-indigo-400" />}
-          accentColor="#6366f1"
-        />
+          {daySessions.length === 0 ? (
+            <p className="text-sm text-ink-soft py-6 border-t border-line">
+              No time logged for this day yet. Start the timer or log a session.
+            </p>
+          ) : (
+            <div className="divide-y divide-line border-t border-b border-line">
+              {daySessions.map((session) => {
+                const linkedTask = session.linkedTaskId ? taskTitleMap.get(session.linkedTaskId) : null;
+                const linkedGoal = session.linkedGoalId ? goalTitleMap.get(session.linkedGoalId) : null;
+                return (
+                  <div
+                    key={session.id}
+                    className="group py-3 flex items-center justify-between gap-4"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                        <span className="text-[15px] font-medium text-ink truncate">
+                          {session.title}
+                        </span>
+                        <span className="text-xs text-ink-soft">{session.category}</span>
+                        {session.isManual && <span className="text-xs text-ink-soft">Manual</span>}
+                      </div>
+                      {(linkedTask || linkedGoal || session.notes) && (
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-0.5 text-xs text-ink-soft">
+                          {linkedTask && <span>Task: {linkedTask}</span>}
+                          {linkedGoal && <span className="text-violet-400">Goal: {linkedGoal}</span>}
+                          {session.notes && <span>“{session.notes}”</span>}
+                        </div>
+                      )}
+                    </div>
 
-        <StatCard
-          label="Time Variance"
-          value={`${varianceMinutes >= 0 ? '+' : ''}${formatDuration(varianceMinutes)}`}
-          subValue={varianceMinutes >= 0 ? 'Over planned schedule' : 'Under planned schedule'}
-          icon={<Layers className="w-4 h-4 text-amber-400" />}
-          accentColor="#f59e0b"
-          trend={{
-            text: varianceMinutes >= 0 ? 'Exceeded target time' : 'Below planned budget',
-            isNeutral: true,
-          }}
-        />
-      </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-sm font-medium text-ink tnum whitespace-nowrap">
+                        {formatDuration(session.durationMinutes)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingSession(session);
+                          setEditTitle(session.title);
+                          setEditMinutes(session.durationMinutes);
+                          setEditCategory(session.category);
+                          setEditTaskId(session.linkedTaskId || '');
+                          setEditGoalId(session.linkedGoalId || '');
+                          setEditNotes(session.notes || '');
+                        }}
+                        aria-label={`Edit "${session.title}"`}
+                        className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-control text-ink-soft hover:text-ink hover:bg-rail transition-colors"
+                        title="Edit session"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteTimeSession(session.id)}
+                        aria-label={`Delete "${session.title}"`}
+                        className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-control text-ink-soft hover:text-rose-400 hover:bg-rail transition-colors"
+                        title="Delete session"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
-      {/* Category Breakdown & Session Log */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 1 span: Category Distribution */}
-        <div className="p-5 rounded-2xl bg-neutral-900/90 border border-neutral-800 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-neutral-100">Time by Category</h3>
-            <span className="text-xs text-neutral-400">{formatDuration(totalTrackedMinutes)} total</span>
+        {/* Quiet side breakdown */}
+        <aside className="space-y-3 lg:border-l lg:border-line lg:pl-7">
+          <div className="flex items-baseline justify-between">
+            <h2 className="font-display text-lg font-semibold text-ink">Where your time went</h2>
+            <span className="text-xs text-ink-soft tnum">{formatDuration(totalTrackedMinutes)}</span>
           </div>
 
           {categoryMinutesMap.size === 0 ? (
-            <p className="text-xs text-neutral-500 italic py-6 text-center">
-              No time tracked on this date yet.
-            </p>
+            <p className="text-xs text-ink-soft">No tracked time on this date yet.</p>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-3" data-ready={ready}>
               {Array.from(categoryMinutesMap.entries())
                 .sort((a, b) => b[1] - a[1])
                 .map(([catName, minutes]) => {
                   const pct = totalTrackedMinutes > 0 ? Math.round((minutes / totalTrackedMinutes) * 100) : 0;
                   return (
-                    <div key={catName} className="space-y-1.5">
+                    <div key={catName} className="space-y-1">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-neutral-200">{catName}</span>
-                        <span className="text-neutral-400 font-mono">
+                        <span className="font-medium text-ink">{catName}</span>
+                        <span className="text-ink-soft tnum">
                           {formatDuration(minutes)} ({pct}%)
                         </span>
                       </div>
-                      <div className="w-full bg-neutral-800 h-1.5 rounded-full overflow-hidden">
+                      <div className="relative w-full h-1.5 rounded-full bg-rail overflow-hidden">
                         <div
-                          className="bg-indigo-500 h-full rounded-full"
-                          style={{ width: `${pct}%` }}
+                          className="waterline__fill h-full rounded-full bg-brand-400"
+                          style={{ '--w': `${pct}%` } as CSSProperties}
                         />
                       </div>
                     </div>
@@ -413,128 +424,50 @@ export const TimeTrackerView: React.FC = () => {
                 })}
             </div>
           )}
-        </div>
-
-        {/* Right 2 spans: Today's Recorded Sessions Log */}
-        <div className="lg:col-span-2 p-5 rounded-2xl bg-neutral-900/90 border border-neutral-800 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-neutral-100">Sessions Log ({selectedDate})</h3>
-            <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-neutral-800 text-neutral-400">
-              {daySessions.length} sessions
-            </span>
-          </div>
-
-          <div className="space-y-2.5">
-            {daySessions.length === 0 ? (
-              <p className="text-xs text-neutral-500 italic py-8 text-center">
-                No time logs recorded for this day. Start the clock or log a manual session.
-              </p>
-            ) : (
-              daySessions.map((session) => {
-                const linkedTask = session.linkedTaskId ? tasks.find((t) => t.id === session.linkedTaskId) : null;
-                const linkedGoal = session.linkedGoalId ? goals.find((g) => g.id === session.linkedGoalId) : null;
-                return (
-                  <div
-                    key={session.id}
-                    className="p-3.5 rounded-xl bg-neutral-950/70 border border-neutral-850 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                  >
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold text-neutral-100">{session.title}</span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-md bg-neutral-800 text-neutral-300">
-                          {session.category}
-                        </span>
-                        {session.isManual && (
-                          <span className="text-[10px] text-neutral-500 italic">(Manual)</span>
-                        )}
-                        {linkedTask && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 border border-indigo-500/20 flex items-center gap-1">
-                            <CheckSquare className="w-3 h-3" />
-                            <span>{linkedTask.title}</span>
-                          </span>
-                        )}
-                        {linkedGoal && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/20 flex items-center gap-1">
-                            <Target className="w-3 h-3" />
-                            <span>{linkedGoal.title}</span>
-                          </span>
-                        )}
-                      </div>
-                      {session.notes && (
-                        <p className="text-neutral-400 mt-1 italic">"{session.notes}"</p>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-3 text-xs font-mono text-neutral-400 self-end sm:self-center">
-                      <span className="font-bold text-sky-400 font-sans text-sm">
-                        {formatDuration(session.durationMinutes)}
-                      </span>
-                      <div className="flex items-center gap-1 border-l border-neutral-800 pl-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingSession(session);
-                            setEditTitle(session.title);
-                            setEditMinutes(session.durationMinutes);
-                            setEditCategory(session.category);
-                            setEditTaskId(session.linkedTaskId || '');
-                            setEditGoalId(session.linkedGoalId || '');
-                            setEditNotes(session.notes || '');
-                          }}
-                          className="p-1.5 rounded-lg text-neutral-400 hover:text-indigo-400 hover:bg-neutral-850 transition-colors"
-                          title="Edit session"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteTimeSession(session.id)}
-                          className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-400 hover:bg-neutral-850 transition-colors"
-                          title="Delete session"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
+        </aside>
       </div>
 
       {/* Save Session Notes Modal */}
       {showStopModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <div className="w-full max-w-md bg-neutral-900 border border-neutral-800 rounded-2xl p-6 shadow-2xl space-y-4">
-            <h3 className="text-base font-bold text-neutral-100">Save Completed Session</h3>
-            <p className="text-xs text-neutral-400">
-              You recorded <LiveElapsedMinutesLabel />. Add optional reflection notes:
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-neutral-50/40"
+          onClick={() => setShowStopModal(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="stop-session-title"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.key === 'Escape' && setShowStopModal(false)}
+            className="sheet-in surface w-full max-w-md p-6 space-y-4"
+          >
+            <h3 id="stop-session-title" className="font-display text-lg font-semibold text-ink">
+              Save session
+            </h3>
+            <p className="text-sm text-ink-soft tnum">
+              You tracked <LiveElapsedMinutesLabel />. Add an optional note:
             </p>
-
             <textarea
               rows={3}
-              placeholder="What did you achieve or run into during this focus block?"
+              placeholder="What did you finish?"
               value={stopNotes}
               onChange={(e) => setStopNotes(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500"
+              className="w-full px-3 py-2 rounded-control bg-canvas border border-line text-ink text-sm focus:outline-none focus:border-brand-400"
             />
-
-            <div className="flex items-center justify-end gap-3 pt-2">
+            <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowStopModal(false)}
-                className="px-4 py-2 text-xs font-medium rounded-xl border border-neutral-700 bg-neutral-800 text-neutral-300 hover:bg-neutral-750"
+                className="px-4 py-2 text-sm font-medium rounded-control text-ink-soft hover:text-ink"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                onClick={handleConfirmStop}
-                className="px-5 py-2 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white"
+                onClick={() => void handleConfirmStop()}
+                className="px-4 py-2 text-sm font-medium rounded-control bg-brand-600 hover:bg-brand-700 text-white"
               >
-                Save Record
+                Save session
               </button>
             </div>
           </div>
@@ -543,41 +476,51 @@ export const TimeTrackerView: React.FC = () => {
 
       {/* Manual Time Entry Modal */}
       {isManualModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <div className="w-full max-w-lg bg-neutral-900 border border-neutral-800 rounded-2xl p-6 shadow-2xl space-y-4">
-            <h3 className="text-base font-bold text-neutral-100">Log Manual Time Session</h3>
-
-            <form onSubmit={handleSaveManual} className="space-y-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-neutral-50/40"
+          onClick={() => setIsManualModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="log-time-title"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.key === 'Escape' && setIsManualModalOpen(false)}
+            className="sheet-in surface w-full max-w-lg p-6 space-y-4"
+          >
+            <h3 id="log-time-title" className="font-display text-lg font-semibold text-ink">
+              Log time
+            </h3>
+            <form onSubmit={handleSaveManual} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-semibold text-neutral-300 mb-1">Session Title *</label>
+                <label className="block text-xs font-medium text-ink-soft mb-1">Title</label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Offline Reading or Problem Solving"
+                  placeholder="Reading or problem solving"
                   value={manualTitle}
                   onChange={(e) => setManualTitle(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
+                  className="w-full px-3 py-2 rounded-control bg-canvas border border-line text-ink text-sm"
                 />
               </div>
 
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-300 mb-1">Duration (Min)</label>
+                  <label className="block text-xs font-medium text-ink-soft mb-1">Minutes</label>
                   <input
                     type="number"
                     min="1"
                     value={manualMinutes}
                     onChange={(e) => setManualMinutes(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
+                    className="w-full px-3 py-2 rounded-control bg-canvas border border-line text-ink text-sm tnum"
                   />
                 </div>
-
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-300 mb-1">Category</label>
+                  <label className="block text-xs font-medium text-ink-soft mb-1">Category</label>
                   <select
                     value={manualCategory}
                     onChange={(e) => setManualCategory(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
+                    className="w-full px-3 py-2 rounded-control bg-canvas border border-line text-ink text-sm"
                   >
                     {categories.map((c) => (
                       <option key={c.id} value={c.name}>
@@ -586,46 +529,46 @@ export const TimeTrackerView: React.FC = () => {
                     ))}
                   </select>
                 </div>
-
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-300 mb-1">Date</label>
+                  <label className="block text-xs font-medium text-ink-soft mb-1">Date</label>
                   <input
                     type="date"
                     value={manualDate}
                     onChange={(e) => setManualDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
+                    className="w-full px-3 py-2 rounded-control bg-canvas border border-line text-ink text-sm"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-300 mb-1">Link Task (Optional)</label>
+                  <label className="block text-xs font-medium text-ink-soft mb-1">Link task</label>
                   <select
                     value={manualTaskId}
                     onChange={(e) => setManualTaskId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
+                    className="w-full px-3 py-2 rounded-control bg-canvas border border-line text-ink text-sm"
                   >
-                    <option value="">None (Independent session)</option>
-                    {tasks.filter((t) => t.status !== 'cancelled').map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.title} ({t.category})
-                      </option>
-                    ))}
+                    <option value="">None</option>
+                    {tasks
+                      .filter((t) => t.status !== 'cancelled')
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.title}
+                        </option>
+                      ))}
                   </select>
                 </div>
-
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-300 mb-1">Link Goal (Optional)</label>
+                  <label className="block text-xs font-medium text-ink-soft mb-1">Link goal</label>
                   <select
                     value={manualGoalId}
                     onChange={(e) => setManualGoalId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
+                    className="w-full px-3 py-2 rounded-control bg-canvas border border-line text-ink text-sm"
                   >
-                    <option value="">None (Independent session)</option>
+                    <option value="">None</option>
                     {goals.map((g) => (
                       <option key={g.id} value={g.id}>
-                        {g.title} ({g.horizon})
+                        {g.title}
                       </option>
                     ))}
                   </select>
@@ -633,29 +576,29 @@ export const TimeTrackerView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-neutral-300 mb-1">Session Notes</label>
+                <label className="block text-xs font-medium text-ink-soft mb-1">Notes</label>
                 <input
                   type="text"
-                  placeholder="What was completed?"
+                  placeholder="Optional note"
                   value={manualNotes}
                   onChange={(e) => setManualNotes(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
+                  className="w-full px-3 py-2 rounded-control bg-canvas border border-line text-ink text-sm"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-2">
+              <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setIsManualModalOpen(false)}
-                  className="px-4 py-2 text-xs font-medium rounded-xl border border-neutral-700 bg-neutral-800 text-neutral-300 hover:bg-neutral-750"
+                  className="px-4 py-2 text-sm font-medium rounded-control text-ink-soft hover:text-ink"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white"
+                  className="px-4 py-2 text-sm font-medium rounded-control bg-brand-600 hover:bg-brand-700 text-white"
                 >
-                  Record Session
+                  Log time
                 </button>
               </div>
             </form>
@@ -665,10 +608,21 @@ export const TimeTrackerView: React.FC = () => {
 
       {/* Edit Session Modal */}
       {editingSession && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <div className="w-full max-w-lg bg-neutral-900 border border-neutral-800 rounded-2xl p-6 shadow-2xl space-y-4">
-            <h3 className="text-base font-bold text-neutral-100">Edit Time Session</h3>
-
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-neutral-50/40"
+          onClick={() => setEditingSession(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-session-title"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.key === 'Escape' && setEditingSession(null)}
+            className="sheet-in surface w-full max-w-lg p-6 space-y-4"
+          >
+            <h3 id="edit-session-title" className="font-display text-lg font-semibold text-ink">
+              Edit session
+            </h3>
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -683,37 +637,36 @@ export const TimeTrackerView: React.FC = () => {
                 });
                 setEditingSession(null);
               }}
-              className="space-y-4"
+              className="space-y-3.5"
             >
               <div>
-                <label className="block text-xs font-semibold text-neutral-300 mb-1">Session Title *</label>
+                <label className="block text-xs font-medium text-ink-soft mb-1">Title</label>
                 <input
                   type="text"
                   required
                   value={editTitle}
                   onChange={(e) => setEditTitle(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
+                  className="w-full px-3 py-2 rounded-control bg-canvas border border-line text-ink text-sm"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-300 mb-1">Duration (Min)</label>
+                  <label className="block text-xs font-medium text-ink-soft mb-1">Minutes</label>
                   <input
                     type="number"
                     min="1"
                     value={editMinutes}
                     onChange={(e) => setEditMinutes(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
+                    className="w-full px-3 py-2 rounded-control bg-canvas border border-line text-ink text-sm tnum"
                   />
                 </div>
-
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-300 mb-1">Category</label>
+                  <label className="block text-xs font-medium text-ink-soft mb-1">Category</label>
                   <select
                     value={editCategory}
                     onChange={(e) => setEditCategory(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
+                    className="w-full px-3 py-2 rounded-control bg-canvas border border-line text-ink text-sm"
                   >
                     {categories.map((c) => (
                       <option key={c.id} value={c.name}>
@@ -726,32 +679,33 @@ export const TimeTrackerView: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-300 mb-1">Link Task (Optional)</label>
+                  <label className="block text-xs font-medium text-ink-soft mb-1">Link task</label>
                   <select
                     value={editTaskId}
                     onChange={(e) => setEditTaskId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
+                    className="w-full px-3 py-2 rounded-control bg-canvas border border-line text-ink text-sm"
                   >
-                    <option value="">None (Independent session)</option>
-                    {tasks.filter((t) => t.status !== 'cancelled').map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.title} ({t.category})
-                      </option>
-                    ))}
+                    <option value="">None</option>
+                    {tasks
+                      .filter((t) => t.status !== 'cancelled')
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.title}
+                        </option>
+                      ))}
                   </select>
                 </div>
-
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-300 mb-1">Link Goal (Optional)</label>
+                  <label className="block text-xs font-medium text-ink-soft mb-1">Link goal</label>
                   <select
                     value={editGoalId}
                     onChange={(e) => setEditGoalId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
+                    className="w-full px-3 py-2 rounded-control bg-canvas border border-line text-ink text-sm"
                   >
-                    <option value="">None (Independent session)</option>
+                    <option value="">None</option>
                     {goals.map((g) => (
                       <option key={g.id} value={g.id}>
-                        {g.title} ({g.horizon})
+                        {g.title}
                       </option>
                     ))}
                   </select>
@@ -759,28 +713,28 @@ export const TimeTrackerView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-neutral-300 mb-1">Notes</label>
+                <label className="block text-xs font-medium text-ink-soft mb-1">Notes</label>
                 <input
                   type="text"
                   value={editNotes}
                   onChange={(e) => setEditNotes(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
+                  className="w-full px-3 py-2 rounded-control bg-canvas border border-line text-ink text-sm"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-2">
+              <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setEditingSession(null)}
-                  className="px-4 py-2 text-xs font-medium rounded-xl border border-neutral-700 bg-neutral-800 text-neutral-300 hover:bg-neutral-750"
+                  className="px-4 py-2 text-sm font-medium rounded-control text-ink-soft hover:text-ink"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white"
+                  className="px-4 py-2 text-sm font-medium rounded-control bg-brand-600 hover:bg-brand-700 text-white"
                 >
-                  Save Changes
+                  Save
                 </button>
               </div>
             </form>
@@ -789,4 +743,4 @@ export const TimeTrackerView: React.FC = () => {
       )}
     </div>
   );
-};
+});

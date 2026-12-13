@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, startTransition, useCallback, useEffect, useMemo, useRef } from 'react';
+import { MotionConfig } from 'motion/react';
 import { LifeOSProvider, useLifeOS } from './context/LifeOSContext';
 import { AppSidebar, ViewType } from './components/AppSidebar';
 import { AppHeader } from './components/AppHeader';
@@ -11,138 +12,178 @@ import { QuickAddModal } from './components/QuickAddModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAUpdatePrompt } from './components/PWAUpdatePrompt';
 import { DashboardView } from './views/DashboardView';
-import { DailyPlannerView } from './views/DailyPlannerView';
-import { TasksView } from './views/TasksView';
-import { HabitsView } from './views/HabitsView';
-import { TimeTrackerView } from './views/TimeTrackerView';
-import { GoalsView } from './views/GoalsView';
-import { CalendarView } from './views/CalendarView';
-import { AnalyticsView } from './views/AnalyticsView';
-import { HistoryView } from './views/HistoryView';
-import { DataSettingsView } from './views/DataSettingsView';
-import { WoliAIView } from './views/WoliAIView';
 import { FloatingAIAssistant } from './components/FloatingAIAssistant';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ViewSkeleton } from './components/ViewSkeleton';
 import { WoliAIProvider } from './context/WoliAIContext';
 import { Phase0ErrorBoundary, Phase0Profiler } from './diagnostics/phase0Instrumentation';
+import { SECTIONS, useHashRoute } from './design/hashRoute';
+import { SegmentedTabs } from './design/SegmentedTabs';
+import { UndoToastProvider, useUndoToast } from './context/UndoToastContext';
 
-import { Trophy, X as CloseIcon, ArrowRight } from 'lucide-react';
+const viewLoaders: Partial<Record<ViewType, () => Promise<unknown>>> = {
+  planner: () => import('./views/DailyPlannerView'),
+  tasks: () => import('./views/TasksView'),
+  habits: () => import('./views/HabitsView'),
+  timer: () => import('./views/TimeTrackerView'),
+  goals: () => import('./views/GoalsView'),
+  calendar: () => import('./views/CalendarView'),
+  analytics: () => import('./views/AnalyticsView'),
+  history: () => import('./views/HistoryView'),
+  settings: () => import('./views/DataSettingsView'),
+  assistant: () => import('./views/WoliAIView'),
+};
 
-const VALID_VIEWS: readonly ViewType[] = [
-  'dashboard',
-  'planner',
-  'tasks',
-  'habits',
-  'timer',
-  'goals',
-  'calendar',
-  'analytics',
-  'history',
-  'settings',
-  'assistant',
-];
-const ACTIVE_VIEW_STORAGE_KEY = 'woli_os_active_view';
-
-function readInitialView(): ViewType {
-  try {
-    const saved = sessionStorage.getItem(ACTIVE_VIEW_STORAGE_KEY);
-    if (saved && VALID_VIEWS.includes(saved as ViewType)) {
-      return saved as ViewType;
-    }
-  } catch {
-    // ignore storage errors in restricted contexts
-  }
-  return 'dashboard';
+const prefetchedViews = new Set<ViewType>();
+export function prefetchView(view: ViewType): void {
+  if (prefetchedViews.has(view)) return;
+  const loader = viewLoaders[view];
+  if (!loader) return;
+  prefetchedViews.add(view);
+  void loader();
 }
 
+const DailyPlannerView = React.lazy(() =>
+  import('./views/DailyPlannerView').then((m) => ({ default: m.DailyPlannerView }))
+);
+const TasksView = React.lazy(() =>
+  import('./views/TasksView').then((m) => ({ default: m.TasksView }))
+);
+const HabitsView = React.lazy(() =>
+  import('./views/HabitsView').then((m) => ({ default: m.HabitsView }))
+);
+const TimeTrackerView = React.lazy(() =>
+  import('./views/TimeTrackerView').then((m) => ({ default: m.TimeTrackerView }))
+);
+const GoalsView = React.lazy(() =>
+  import('./views/GoalsView').then((m) => ({ default: m.GoalsView }))
+);
+const CalendarView = React.lazy(() =>
+  import('./views/CalendarView').then((m) => ({ default: m.CalendarView }))
+);
+const AnalyticsView = React.lazy(() =>
+  import('./views/AnalyticsView').then((m) => ({ default: m.AnalyticsView }))
+);
+const HistoryView = React.lazy(() =>
+  import('./views/HistoryView').then((m) => ({ default: m.HistoryView }))
+);
+const DataSettingsView = React.lazy(() =>
+  import('./views/DataSettingsView').then((m) => ({ default: m.DataSettingsView }))
+);
+const WoliAIView = React.lazy(() =>
+  import('./views/WoliAIView').then((m) => ({ default: m.WoliAIView }))
+);
+
 function LifeOSContent() {
-  const [currentView, setCurrentView] = useState<ViewType>(readInitialView);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const { loading, recentGoalCompletionAlert, dismissGoalCompletionAlert } = useLifeOS();
-  const handleToggleMobileNav = useCallback(() => setMobileNavOpen((o) => !o), []);
-  const handleCloseMobileNav = useCallback(() => setMobileNavOpen(false), []);
-  const handleOpenFullAssistant = useCallback(() => setCurrentView('assistant'), []);
+  const { route, view: currentView, navigate } = useHashRoute();
+  const sectionDef = useMemo(
+    () => SECTIONS.find((s) => s.id === route.section),
+    [route.section]
+  );
+  const tab = sectionDef && sectionDef.tabs.length > 0 ? (route.tab ?? sectionDef.tabs[0].id) : undefined;
+  const routeDate = route.date;
+  const { showToast } = useUndoToast();
+  const {
+    loading,
+    selectedDate,
+    setSelectedDate,
+    recentGoalCompletionAlert,
+    dismissGoalCompletionAlert,
+  } = useLifeOS();
+  const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    try {
-      sessionStorage.setItem(ACTIVE_VIEW_STORAGE_KEY, currentView);
-    } catch {
-      // ignore storage errors
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
     }
   }, [currentView]);
 
+  useEffect(() => {
+    if (!recentGoalCompletionAlert) return;
+    showToast(`Goal completed: ${recentGoalCompletionAlert.goalTitle}.`, { durationMs: 6000 });
+    dismissGoalCompletionAlert();
+  }, [recentGoalCompletionAlert, showToast, dismissGoalCompletionAlert]);
+
+  const handleNavigate = useCallback(
+    (targetView: ViewType) => {
+      startTransition(() => {
+        navigate(targetView);
+      });
+    },
+    [navigate]
+  );
+
+  const handleOpenFullAssistant = useCallback(() => {
+    startTransition(() => {
+      navigate('assistant');
+    });
+  }, [navigate]);
+
+  // Sync ?date=YYYY-MM-DD between URL hash and selectedDate without feedback loops.
+  const initialDateAppliedRef = useRef(false);
+  const lastAppliedRouteDateRef = useRef<string | null>(null);
+  const prevSelectedDateRef = useRef<string>(selectedDate);
+
+  useEffect(() => {
+    if (routeDate && routeDate !== lastAppliedRouteDateRef.current) {
+      lastAppliedRouteDateRef.current = routeDate;
+      initialDateAppliedRef.current = true;
+      if (routeDate !== selectedDate) {
+        prevSelectedDateRef.current = routeDate;
+        setSelectedDate(routeDate);
+      }
+      return;
+    }
+    initialDateAppliedRef.current = true;
+  }, [routeDate, selectedDate, setSelectedDate]);
+
+  useEffect(() => {
+    if (!initialDateAppliedRef.current) return;
+    if (selectedDate === prevSelectedDateRef.current) return;
+    prevSelectedDateRef.current = selectedDate;
+    if (routeDate !== selectedDate) {
+      lastAppliedRouteDateRef.current = selectedDate;
+      navigate({ ...route, date: selectedDate }, { replace: true });
+    }
+  }, [selectedDate, routeDate, route, navigate]);
+
+  const tabItems = useMemo(
+    () => (sectionDef && sectionDef.tabs.length > 0 ? sectionDef.tabs.map((t) => ({ id: t.id, label: t.label })) : null),
+    [sectionDef]
+  );
+
+  const handleTabChange = useCallback(
+    (nextTabId: string) => {
+      const target = sectionDef?.tabs?.find((t) => t.id === nextTabId);
+      if (target) {
+        startTransition(() => {
+          navigate(target.view);
+        });
+      }
+    },
+    [sectionDef, navigate]
+  );
+
   if (loading) {
     return (
-      <div className="min-h-screen bg-neutral-950 flex flex-col items-center justify-center text-neutral-400 space-y-4">
-        <div className="w-10 h-10 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
-        <p className="text-sm font-semibold tracking-wide text-neutral-300">
-          Initializing WOLI OS Local Database...
+      <div className="min-h-screen bg-canvas flex flex-col items-center justify-center text-ink-soft space-y-4">
+        <div className="w-10 h-10 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />
+        <p className="text-sm font-medium text-ink">
+          Opening WOLI OS...
         </p>
       </div>
     );
   }
 
   return (
-    <WoliAIProvider currentView={currentView} onNavigate={setCurrentView}>
-      <div className="flex h-screen bg-neutral-950 text-neutral-100 font-sans antialiased overflow-hidden selection:bg-indigo-600 selection:text-white">
-        {/* Global Automatic / Sync Goal Completion Banner */}
-        {recentGoalCompletionAlert && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="fixed top-4 right-4 z-50 max-w-md w-[calc(100vw-2rem)] p-4 rounded-2xl bg-neutral-900 border border-emerald-500/50 shadow-2xl text-neutral-100 space-y-2.5"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-emerald-950 border border-emerald-500/40 flex items-center justify-center shrink-0">
-                  <Trophy className="w-4.5 h-4.5 text-emerald-400" />
-                </div>
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-                    Goal Achieved Automatically
-                  </div>
-                  <div className="text-sm font-bold text-neutral-100 leading-snug">
-                    {recentGoalCompletionAlert.goalTitle}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={dismissGoalCompletionAlert}
-                aria-label="Dismiss goal completion notification"
-                className="p-1 rounded-lg text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800 transition-colors"
-              >
-                <CloseIcon className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex items-center justify-between gap-3 text-xs pt-1 border-t border-neutral-800">
-              <span className="font-mono text-emerald-300 font-semibold">
-                {recentGoalCompletionAlert.currentValue} / {recentGoalCompletionAlert.targetValue}{' '}
-                {recentGoalCompletionAlert.unit} (100% Completed)
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setCurrentView('goals');
-                  dismissGoalCompletionAlert();
-                }}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition-colors shrink-0"
-              >
-                <span>View Goal</span>
-                <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Desktop & Mobile Sidebar */}
+    <WoliAIProvider currentView={currentView} onNavigate={handleNavigate}>
+      <div className="flex h-screen bg-canvas text-ink font-sans antialiased overflow-hidden selection:bg-brand-600 selection:text-white">
+        {/* Desktop Left Rail & Phone Bottom Tab Bar */}
         <Phase0Profiler id="AppSidebar">
           <AppSidebar
             currentView={currentView}
-            onSelectView={setCurrentView}
-            mobileOpen={mobileNavOpen}
-            onCloseMobile={handleCloseMobileNav}
+            onSelectView={handleNavigate}
+            onPrefetchView={prefetchView}
           />
         </Phase0Profiler>
 
@@ -150,34 +191,50 @@ function LifeOSContent() {
         <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden">
           {/* Persistent App Header */}
           <Phase0Profiler id="AppHeader">
-            <AppHeader
-              onToggleMobileNav={handleToggleMobileNav}
-              onNavigate={setCurrentView}
-            />
+            <AppHeader onNavigate={handleNavigate} />
           </Phase0Profiler>
 
           {/* Scrollable View Container */}
-          <main className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 max-w-7xl w-full mx-auto">
+          <main
+            ref={mainRef}
+            className="[scrollbar-gutter:stable] flex-1 overflow-y-auto px-4 sm:px-8 py-6 pb-24 lg:pb-6 max-w-7xl w-full mx-auto"
+          >
+            {tabItems && tab && sectionDef && (
+              <div className="mb-5">
+                <SegmentedTabs
+                  items={tabItems}
+                  value={tab}
+                  onChange={handleTabChange}
+                  label={`${sectionDef.label} views`}
+                  idPrefix={`section-${sectionDef.id}`}
+                />
+              </div>
+            )}
+
             <Phase0Profiler id={`ActiveView:${currentView}`}>
-              {currentView === 'dashboard' && <DashboardView onNavigate={setCurrentView} />}
-              {currentView === 'planner' && <DailyPlannerView />}
-              {currentView === 'tasks' && <TasksView />}
-              {currentView === 'habits' && <HabitsView />}
-              {currentView === 'timer' && <TimeTrackerView />}
-              {currentView === 'goals' && <GoalsView />}
-              {currentView === 'calendar' && <CalendarView onNavigate={setCurrentView} />}
-              {currentView === 'analytics' && <AnalyticsView />}
-              {currentView === 'history' && <HistoryView />}
-              {currentView === 'settings' && <DataSettingsView />}
-              {currentView === 'assistant' && <WoliAIView onNavigate={setCurrentView} />}
+              <Suspense fallback={<ViewSkeleton />}>
+                <div key={`${sectionDef?.id ?? currentView}-${tab ?? 'root'}`} className="view-enter">
+                  {currentView === 'dashboard' && <DashboardView onNavigate={handleNavigate} />}
+                  {currentView === 'planner' && <DailyPlannerView />}
+                  {currentView === 'tasks' && <TasksView />}
+                  {currentView === 'habits' && <HabitsView />}
+                  {currentView === 'timer' && <TimeTrackerView />}
+                  {currentView === 'goals' && <GoalsView />}
+                  {currentView === 'calendar' && <CalendarView onNavigate={handleNavigate} />}
+                  {currentView === 'analytics' && <AnalyticsView />}
+                  {currentView === 'history' && <HistoryView />}
+                  {currentView === 'settings' && <DataSettingsView />}
+                  {currentView === 'assistant' && <WoliAIView onNavigate={handleNavigate} />}
+                </div>
+              </Suspense>
             </Phase0Profiler>
           </main>
         </div>
 
-        {/* Gemini-in-Sheets style Docked Right-Side WOLI AI Agent Panel */}
+        {/* Docked Right-Side WOLI AI Agent Panel */}
         <FloatingAIAssistant onOpenFullView={handleOpenFullAssistant} />
 
-        {/* Universal Quick Add Modal */}
+        {/* Universal Add Modal */}
         <Phase0Profiler id="QuickAddModal">
           <QuickAddModal />
         </Phase0Profiler>
@@ -194,14 +251,18 @@ function LifeOSContent() {
 
 export default function App() {
   return (
-    <ErrorBoundary>
-      <Phase0ErrorBoundary>
-        <Phase0Profiler id="LifeOSProvider">
-          <LifeOSProvider>
-            <LifeOSContent />
-          </LifeOSProvider>
-        </Phase0Profiler>
-      </Phase0ErrorBoundary>
-    </ErrorBoundary>
+    <MotionConfig reducedMotion="user">
+      <ErrorBoundary>
+        <Phase0ErrorBoundary>
+          <Phase0Profiler id="LifeOSProvider">
+            <LifeOSProvider>
+              <UndoToastProvider>
+                <LifeOSContent />
+              </UndoToastProvider>
+            </LifeOSProvider>
+          </Phase0Profiler>
+        </Phase0ErrorBoundary>
+      </ErrorBoundary>
+    </MotionConfig>
   );
 }

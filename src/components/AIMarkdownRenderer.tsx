@@ -26,7 +26,7 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
       nodes.push(
         <code
           key={`${keyPrefix}-c-${idx++}`}
-          className="px-1.5 py-0.5 rounded bg-neutral-800/90 text-indigo-300 font-mono text-[0.9em] border border-neutral-700/60"
+          className="px-1.5 py-0.5 rounded bg-neutral-800/90 text-brand-300 font-mono text-[0.9em] border border-neutral-700/60"
         >
           {token.slice(1, -1)}
         </code>
@@ -114,24 +114,25 @@ export const AIMarkdownRenderer: React.FC<AIMarkdownRendererProps> = React.memo(
         i++;
       }
 
+      const tblId = blockKey++;
       elements.push(
-        <div key={`tbl-${blockKey++}`} className="my-2 overflow-x-auto rounded-xl border border-neutral-800">
+        <div key={`tbl-${tblId}`} className="my-2 overflow-x-auto rounded-xl border border-neutral-800">
           <table className="w-full text-left border-collapse text-[11px]">
             <thead>
               <tr className="bg-neutral-950/90 border-b border-neutral-800">
                 {headers.map((h, hIdx) => (
-                  <th key={hIdx} className="px-2.5 py-1.5 font-semibold text-neutral-200 whitespace-nowrap">
-                    {renderInline(h, `th-${blockKey}-${hIdx}`)}
+                  <th key={`th-${tblId}-${hIdx}`} className="px-2.5 py-1.5 font-semibold text-neutral-200 whitespace-nowrap">
+                    {renderInline(h, `th-${tblId}-${hIdx}`)}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-800/70">
               {rows.map((row, rIdx) => (
-                <tr key={rIdx} className="hover:bg-neutral-800/30">
+                <tr key={`tr-${tblId}-${rIdx}`} className="hover:bg-neutral-800/30">
                   {headers.map((_, cIdx) => (
-                    <td key={cIdx} className="px-2.5 py-1.5 text-neutral-300">
-                      {renderInline(row[cIdx] || '', `td-${blockKey}-${rIdx}-${cIdx}`)}
+                    <td key={`td-${tblId}-${rIdx}-${cIdx}`} className="px-2.5 py-1.5 text-neutral-300">
+                      {renderInline(row[cIdx] || '', `td-${tblId}-${rIdx}-${cIdx}`)}
                     </td>
                   ))}
                 </tr>
@@ -156,7 +157,7 @@ export const AIMarkdownRenderer: React.FC<AIMarkdownRendererProps> = React.memo(
             ? compact
               ? 'text-xs font-bold text-neutral-100 mt-2 mb-1'
               : 'text-sm font-bold text-neutral-100 mt-2 mb-1'
-            : 'text-xs font-semibold text-indigo-300 mt-1.5 mb-0.5';
+            : 'text-xs font-semibold text-brand-300 mt-1.5 mb-0.5';
 
       elements.push(
         <div key={`h-${blockKey++}`} className={headingClass}>
@@ -181,11 +182,12 @@ export const AIMarkdownRenderer: React.FC<AIMarkdownRendererProps> = React.memo(
         items.push(lines[i].trim().replace(/^([-*•])\s+/, ''));
         i++;
       }
+      const ulId = blockKey++;
       elements.push(
-        <ul key={`ul-${blockKey++}`} className="my-1.5 space-y-1 pl-4 list-disc marker:text-indigo-400">
+        <ul key={`ul-${ulId}`} className="my-1.5 space-y-1 pl-4 list-disc marker:text-brand-400">
           {items.map((item, idx) => (
-            <li key={idx} className="text-neutral-200 leading-relaxed">
-              {renderInline(item, `li-${blockKey}-${idx}`)}
+            <li key={`li-${ulId}-${idx}`} className="text-neutral-200 leading-relaxed">
+              {renderInline(item, `li-${ulId}-${idx}`)}
             </li>
           ))}
         </ul>
@@ -200,11 +202,12 @@ export const AIMarkdownRenderer: React.FC<AIMarkdownRendererProps> = React.memo(
         items.push(lines[i].trim().replace(/^\d+[.)]\s+/, ''));
         i++;
       }
+      const olId = blockKey++;
       elements.push(
-        <ol key={`ol-${blockKey++}`} className="my-1.5 space-y-1 pl-4 list-decimal marker:text-indigo-400">
+        <ol key={`ol-${olId}`} className="my-1.5 space-y-1 pl-4 list-decimal marker:text-brand-400">
           {items.map((item, idx) => (
-            <li key={idx} className="text-neutral-200 leading-relaxed">
-              {renderInline(item, `oli-${blockKey}-${idx}`)}
+            <li key={`oli-${olId}-${idx}`} className="text-neutral-200 leading-relaxed">
+              {renderInline(item, `oli-${olId}-${idx}`)}
             </li>
           ))}
         </ol>
@@ -228,12 +231,13 @@ export const AIMarkdownRenderer: React.FC<AIMarkdownRendererProps> = React.memo(
       i++;
     }
 
+    const pId = blockKey++;
     elements.push(
-      <p key={`p-${blockKey++}`} className="my-1 leading-relaxed">
+      <p key={`p-${pId}`} className="my-1 leading-relaxed">
         {paraLines.map((pl, idx) => (
-          <React.Fragment key={idx}>
+          <React.Fragment key={`pl-${pId}-${idx}`}>
             {idx > 0 && <br />}
-            {renderInline(pl, `p-${blockKey}-${idx}`)}
+            {renderInline(pl, `p-${pId}-${idx}`)}
           </React.Fragment>
         ))}
       </p>

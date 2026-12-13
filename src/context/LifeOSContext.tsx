@@ -1,5 +1,4 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import confetti from 'canvas-confetti';
 import { recordComponentRender, setDiagTimerRunning } from '../diagnostics/phase0Instrumentation';
 import {
   ActiveTimerState,
@@ -19,6 +18,18 @@ import {
   YearlyReview,
 } from '../types';
 import { db, DEFAULT_SETTINGS, initializeDatabase } from '../db';
+import {
+  carryOverBlocksOp,
+  rescheduleBlockOp,
+  rescheduleTaskOp,
+  undoRescheduleOp,
+  type CarryOverResult,
+  type RescheduleBlockResult,
+  type RescheduleTaskResult,
+  type UndoRescheduleResult,
+} from '../db/rescheduleOps';
+import type { RescheduleReason } from '../design/reschedule';
+import type { RescheduleUndoSnapshot } from '../design/uiHelpers';
 import { formatDateIso, getTodayDateString } from '../utils/dateUtils';
 import {
   buildGoalActivityLinks,
@@ -94,6 +105,10 @@ interface LifeOSActionsContextType {
   resetScheduleBlock: (id: string) => Promise<void>;
   clearScheduleBlocksForDate: (date: string) => Promise<void>;
   resetScheduleBlocksForDate: (date: string) => Promise<void>;
+  rescheduleTask: (id: string, toDate: string, reason?: RescheduleReason) => Promise<RescheduleTaskResult>;
+  rescheduleBlock: (id: string, toDate: string, opts?: { toStartTime?: string; reason?: RescheduleReason }) => Promise<RescheduleBlockResult>;
+  carryOverBlocks: (ids: string[], toDate: string, reason?: RescheduleReason) => Promise<CarryOverResult>;
+  undoReschedule: (snapshot: RescheduleUndoSnapshot) => Promise<UndoRescheduleResult>;
   addGoal: (goal: Omit<Goal, 'id' | 'createdAt' | 'updatedAt'>) => Promise<string>;
   updateGoal: (id: string, updates: Partial<Goal>) => Promise<void>;
   deleteGoal: (id: string) => Promise<void>;
@@ -169,6 +184,10 @@ interface LifeOSContextType extends LifeOSActionsContextType {
   resetScheduleBlock: (id: string) => Promise<void>;
   clearScheduleBlocksForDate: (date: string) => Promise<void>;
   resetScheduleBlocksForDate: (date: string) => Promise<void>;
+  rescheduleTask: (id: string, toDate: string, reason?: RescheduleReason) => Promise<RescheduleTaskResult>;
+  rescheduleBlock: (id: string, toDate: string, opts?: { toStartTime?: string; reason?: RescheduleReason }) => Promise<RescheduleBlockResult>;
+  carryOverBlocks: (ids: string[], toDate: string, reason?: RescheduleReason) => Promise<CarryOverResult>;
+  undoReschedule: (snapshot: RescheduleUndoSnapshot) => Promise<UndoRescheduleResult>;
 
   // Goal Mutations
   addGoal: (goal: Omit<Goal, 'id' | 'createdAt' | 'updatedAt'>) => Promise<string>;
@@ -246,22 +265,6 @@ const QuickAddProvider: React.FC<{ children: React.ReactNode }> = ({ children })
     </QuickAddActionsContext.Provider>
   );
 };
-
-function triggerSubtleConfetti(opts: { particleCount: number; spread: number; origin: { y: number } }) {
-  if (typeof window === 'undefined') return;
-  try {
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    requestAnimationFrame(() => {
-      try {
-        confetti({ ...opts, disableForReducedMotion: true });
-      } catch {
-        // ignore in non-browser
-      }
-    });
-  } catch {
-    // ignore
-  }
-}
 
 const TimerTickProvider: React.FC<{ activeTimer: ActiveTimerState | null; children: React.ReactNode }> = ({
   activeTimer,
@@ -503,7 +506,6 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
 
         if (newlyAutoCompletedAlert) {
           setRecentGoalCompletionAlert(newlyAutoCompletedAlert);
-          triggerSubtleConfetti({ particleCount: 45, spread: 65, origin: { y: 0.7 } });
         } else if (autoRevertedIds.size > 0) {
           setRecentGoalCompletionAlert((prev) =>
             prev && autoRevertedIds.has(prev.goalId) ? null : prev
@@ -708,8 +710,7 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
         const linkedBlock = await db.scheduleBlocks.get(activeTimer.linkedScheduleBlockId);
         if (linkedBlock) {
           const allBlockSessions = await db.timeSessions
-            .where('linkedScheduleBlockId')
-            .equals(linkedBlock.id)
+            .filter((s) => s.linkedScheduleBlockId === linkedBlock.id)
             .toArray();
           const totalSessionMins = allBlockSessions.reduce((sum, s) => sum + s.durationMinutes, 0);
           await db.scheduleBlocks.update(linkedBlock.id, {
@@ -866,7 +867,6 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
 
     if (updates.status === 'completed' && current.status !== 'completed') {
       finalUpdates.completedAt = now;
-      triggerSubtleConfetti({ particleCount: 35, spread: 55, origin: { y: 0.8 } });
     } else if (updates.status && updates.status !== 'completed') {
       finalUpdates.completedAt = undefined;
     }
@@ -1120,10 +1120,6 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
         },
       ];
     });
-
-    if (status === 'completed') {
-      triggerSubtleConfetti({ particleCount: 30, spread: 50, origin: { y: 0.7 } });
-    }
 
     await runInternalMutation(async () => {
       const existing = await db.habitOccurrences.where({ habitId, date }).first();
@@ -1723,12 +1719,6 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
       await db.goals.update(id, patch);
     });
 
-    try {
-      confetti({ particleCount: 55, spread: 70, origin: { y: 0.7 } });
-    } catch {
-      // ignore in non-browser
-    }
-
     await refreshAll();
   }, [refreshAll, runInternalMutation]);
 
@@ -2008,9 +1998,6 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
         completedAt: !m.isCompleted ? now : undefined,
       })
     );
-    if (!m.isCompleted) {
-      triggerSubtleConfetti({ particleCount: 50, spread: 70, origin: { y: 0.6 } });
-    }
     await refreshTables(['goalMilestones', 'goals']);
   }, [refreshTables, runInternalMutation]);
 
@@ -2149,6 +2136,85 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
     await updateSettings({ theme: nextTheme });
   }, [updateSettings]);
 
+  const rescheduleTask = useCallback(
+    async (id: string, toDate: string, reason?: RescheduleReason): Promise<RescheduleTaskResult> => {
+      const today = getTodayDateString();
+      const result = await runInternalMutation(() =>
+        rescheduleTaskOp({
+          id,
+          toDate,
+          reason,
+          today,
+          dayStartHour: settings.dayStartHour ?? 6,
+          dayEndHour: settings.dayEndHour ?? 23,
+        })
+      );
+      if (result.ok) {
+        await refreshTables(['tasks', 'scheduleBlocks']);
+      }
+      return result;
+    },
+    [runInternalMutation, refreshTables, settings.dayStartHour, settings.dayEndHour]
+  );
+
+  const rescheduleBlock = useCallback(
+    async (
+      id: string,
+      toDate: string,
+      opts?: { toStartTime?: string; reason?: RescheduleReason }
+    ): Promise<RescheduleBlockResult> => {
+      const today = getTodayDateString();
+      const result = await runInternalMutation(() =>
+        rescheduleBlockOp({
+          id,
+          toDate,
+          toStartTime: opts?.toStartTime,
+          reason: opts?.reason,
+          today,
+          dayStartHour: settings.dayStartHour ?? 6,
+          dayEndHour: settings.dayEndHour ?? 23,
+        })
+      );
+      if (result.ok) {
+        await refreshTables(['tasks', 'scheduleBlocks']);
+      }
+      return result;
+    },
+    [runInternalMutation, refreshTables, settings.dayStartHour, settings.dayEndHour]
+  );
+
+  const carryOverBlocks = useCallback(
+    async (ids: string[], toDate: string, reason?: RescheduleReason): Promise<CarryOverResult> => {
+      const today = getTodayDateString();
+      const result = await runInternalMutation(() =>
+        carryOverBlocksOp({
+          ids,
+          toDate,
+          reason,
+          today,
+          dayStartHour: settings.dayStartHour ?? 6,
+          dayEndHour: settings.dayEndHour ?? 23,
+        })
+      );
+      if (result.ok) {
+        await refreshTables(['tasks', 'scheduleBlocks']);
+      }
+      return result;
+    },
+    [runInternalMutation, refreshTables, settings.dayStartHour, settings.dayEndHour]
+  );
+
+  const undoReschedule = useCallback(
+    async (snapshot: RescheduleUndoSnapshot): Promise<UndoRescheduleResult> => {
+      const result = await runInternalMutation(() => undoRescheduleOp(snapshot));
+      if (result.ok) {
+        await refreshTables(['tasks', 'scheduleBlocks']);
+      }
+      return result;
+    },
+    [runInternalMutation, refreshTables]
+  );
+
   const actionsValue = useMemo<LifeOSActionsContextType>(
     () => ({
       setSelectedDate,
@@ -2175,6 +2241,10 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
       resetScheduleBlock,
       clearScheduleBlocksForDate,
       resetScheduleBlocksForDate,
+      rescheduleTask,
+      rescheduleBlock,
+      carryOverBlocks,
+      undoReschedule,
       addGoal,
       updateGoal,
       deleteGoal,
@@ -2224,6 +2294,10 @@ const LifeOSProviderInner: React.FC<{ children: React.ReactNode }> = ({ children
       resetScheduleBlock,
       clearScheduleBlocksForDate,
       resetScheduleBlocksForDate,
+      rescheduleTask,
+      rescheduleBlock,
+      carryOverBlocks,
+      undoReschedule,
       addGoal,
       updateGoal,
       deleteGoal,

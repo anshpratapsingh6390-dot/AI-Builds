@@ -57,9 +57,9 @@ export const RestorePreviewModal: React.FC<RestorePreviewModalProps> = ({
     : 'Unknown date';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70">
       <div
-        className="w-full max-w-lg bg-neutral-900 border border-neutral-800 rounded-3xl p-6 shadow-2xl space-y-5"
+        className="surface sheet-in w-full max-w-lg p-6 space-y-5"
         role="dialog"
         aria-modal="true"
         aria-labelledby="restore-modal-title"
@@ -71,7 +71,7 @@ export const RestorePreviewModal: React.FC<RestorePreviewModalProps> = ({
               className={`p-2.5 rounded-2xl border ${
                 mode === 'replace'
                   ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-                  : 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20'
+                  : 'bg-brand-500/10 text-brand-400 border-brand-500/20'
               }`}
             >
               <Database className="w-5 h-5" />
@@ -99,7 +99,7 @@ export const RestorePreviewModal: React.FC<RestorePreviewModalProps> = ({
         <div className="p-3.5 rounded-2xl bg-neutral-950/80 border border-neutral-850 space-y-2 text-xs">
           <div className="flex items-center justify-between text-neutral-300">
             <span className="text-neutral-400 flex items-center gap-1.5">
-              <FileText className="w-3.5 h-3.5 text-indigo-400" />
+              <FileText className="w-3.5 h-3.5 text-brand-400" />
               <span>Backup File:</span>
             </span>
             <span className="font-mono text-neutral-200 truncate max-w-[220px]" title={filename}>
@@ -125,7 +125,7 @@ export const RestorePreviewModal: React.FC<RestorePreviewModalProps> = ({
               className={`font-semibold px-2 py-0.5 rounded-md text-[11px] ${
                 mode === 'replace'
                   ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
-                  : 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
+                  : 'bg-brand-500/15 text-brand-300 border border-brand-500/30'
               }`}
             >
               {mode === 'replace' ? 'Replace Existing (Overwrite)' : 'Merge into Existing'}
@@ -135,18 +135,18 @@ export const RestorePreviewModal: React.FC<RestorePreviewModalProps> = ({
 
         {/* Warning or Notice Banner */}
         {mode === 'replace' ? (
-          <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/25 flex items-start gap-2.5 text-xs text-rose-300">
+          <div className="p-3 rounded-control bg-rose-500/10 border border-rose-500/25 flex items-start gap-2.5 text-xs text-rose-300">
             <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
             <div className="leading-relaxed">
-              <span className="font-semibold text-rose-200 block">Replace Mode Warning</span>
-              All existing tasks, habits, schedules, and goals will be completely wiped and replaced with the contents of this backup.
+              <span className="font-semibold text-rose-200 block">Replace everything</span>
+              This replaces everything on this device. Download a backup first.
             </div>
           </div>
         ) : (
-          <div className="p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 flex items-start gap-2.5 text-xs text-indigo-300">
-            <CheckCircle2 className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
+          <div className="p-3 rounded-2xl bg-brand-500/10 border border-brand-500/25 flex items-start gap-2.5 text-xs text-brand-300">
+            <CheckCircle2 className="w-4 h-4 text-brand-400 shrink-0 mt-0.5" />
             <div className="leading-relaxed">
-              <span className="font-semibold text-indigo-200 block">Merge Conflict Handling</span>
+              <span className="font-semibold text-brand-200 block">Merge Conflict Handling</span>
               Incoming records will be appended. Existing records with identical IDs are updated only if the backup timestamp is newer or equal. No duplicate IDs will be created.
             </div>
           </div>
@@ -181,7 +181,7 @@ export const RestorePreviewModal: React.FC<RestorePreviewModalProps> = ({
 
             <div className="p-2.5 rounded-xl bg-neutral-950 border border-neutral-850 flex items-center justify-between">
               <span className="text-neutral-400 flex items-center gap-1.5">
-                <CalendarDays className="w-3.5 h-3.5 text-indigo-400" />
+                <CalendarDays className="w-3.5 h-3.5 text-brand-400" />
                 <span>Schedule</span>
               </span>
               <span className="font-mono font-bold text-neutral-200">{counts.scheduleBlocks}</span>
@@ -246,7 +246,7 @@ export const RestorePreviewModal: React.FC<RestorePreviewModalProps> = ({
             className={`px-5 py-2.5 text-xs font-semibold rounded-xl text-white shadow-sm transition-colors flex items-center gap-2 ${
               mode === 'replace'
                 ? 'bg-rose-600 hover:bg-rose-500 shadow-rose-950'
-                : 'bg-indigo-600 hover:bg-indigo-500 shadow-indigo-950'
+                : 'bg-brand-600 hover:bg-brand-500 shadow-brand-950'
             }`}
           >
             {isRestoring ? (

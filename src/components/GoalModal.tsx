@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useDeferredValue } from 'react';
 import {
   X,
   Target,
@@ -112,6 +112,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
 
   // Unified Activities Linking Filters
   const [activitySearchQuery, setActivitySearchQuery] = useState('');
+  const deferredActivitySearch = useDeferredValue(activitySearchQuery);
   const [activityCategoryFilter, setActivityCategoryFilter] = useState('all');
   const [activitySourceFilter, setActivitySourceFilter] = useState<'all' | 'planner' | 'tasks'>('all');
   const [activityDateFilter, setActivityDateFilter] = useState<'all' | 'goal_period' | 'today' | 'this_week' | 'past_30' | 'future'>('all');
@@ -625,8 +626,8 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
       }
 
       // Title & Category Search Query
-      if (activitySearchQuery.trim()) {
-        const q = activitySearchQuery.toLowerCase().trim();
+      if (deferredActivitySearch.trim()) {
+        const q = deferredActivitySearch.toLowerCase().trim();
         const matchTitle = item.title.toLowerCase().includes(q);
         const matchCategory = item.category.toLowerCase().includes(q);
         if (!matchTitle && !matchCategory) return false;
@@ -642,7 +643,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
     activityCategoryFilter,
     activityStatusFilter,
     activityDateFilter,
-    activitySearchQuery,
+    deferredActivitySearch,
     startDate,
     targetDate,
   ]);
@@ -808,11 +809,11 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
-      <div className="bg-neutral-900 border border-neutral-800 rounded-3xl w-full max-w-3xl max-h-[92vh] overflow-y-auto shadow-2xl flex flex-col">
+      <div className="sheet-in bg-neutral-900 border border-neutral-800 rounded-3xl w-full max-w-3xl max-h-[92vh] overflow-y-auto shadow-2xl flex flex-col">
         {/* Modal Header */}
         <div className="flex items-center justify-between p-6 border-b border-neutral-800 sticky top-0 bg-neutral-900 z-10">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-600/20 text-indigo-400 flex items-center justify-center border border-indigo-500/30">
+            <div className="w-10 h-10 rounded-2xl bg-brand-600/20 text-brand-400 flex items-center justify-center border border-brand-500/30">
               <Target className="w-5 h-5" />
             </div>
             <div>
@@ -860,7 +861,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                 }
               }}
               placeholder="e.g. JavaScript Project 1, Complete JavaScript Series"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-brand-500"
             />
           </div>
 
@@ -873,7 +874,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-brand-500"
               >
                 {categories.map((c) => (
                   <option key={c.id} value={c.name}>
@@ -890,7 +891,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
               <select
                 value={horizon}
                 onChange={(e) => setHorizon(e.target.value as GoalHorizon)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-brand-500"
               >
                 <option value="weekly">Weekly (Short-term)</option>
                 <option value="monthly">Monthly (Sprint)</option>
@@ -905,7 +906,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-semibold text-neutral-300 mb-1.5 flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5 text-indigo-400" />
+                <Calendar className="w-3.5 h-3.5 text-brand-400" />
                 <span>Start Date</span>
               </label>
               <input
@@ -913,7 +914,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                 required
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
+                className="w-full px-3 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-brand-500"
               />
             </div>
 
@@ -927,7 +928,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                 required
                 value={targetDate}
                 onChange={(e) => setTargetDate(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
+                className="w-full px-3 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-brand-500"
               />
             </div>
 
@@ -938,7 +939,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
               <select
                 value={priority}
                 onChange={(e) => setPriority(e.target.value as Priority)}
-                className="w-full px-3 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
+                className="w-full px-3 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-brand-500"
               >
                 <option value="urgent">Urgent</option>
                 <option value="high">High</option>
@@ -957,7 +958,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
               <select
                 value={progressMethod}
                 onChange={(e) => handleProgressMethodChange(e.target.value as GoalProgressMethod)}
-                className="w-full px-3 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
+                className="w-full px-3 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-brand-500"
               >
                 <option value="automatic_time">Automatic (from Linked Time & Activities)</option>
                 <option value="automatic_tasks">Automatic (from Linked Tasks)</option>
@@ -979,7 +980,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                 value={targetValue}
                 onChange={(e) => setTargetValue(e.target.value)}
                 placeholder="10"
-                className="w-full px-3 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500 font-mono"
+                className="w-full px-3 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-brand-500 font-mono"
               />
             </div>
 
@@ -993,17 +994,17 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
                 placeholder="hours, tasks, %"
-                className="w-full px-3 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
+                className="w-full px-3 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-brand-500"
               />
             </div>
           </div>
 
           {/* 4b. DAILY PLANNER SYNCHRONIZATION CONFIGURATION & SUMMARY */}
-          <div className="p-4 rounded-2xl bg-neutral-950/90 border border-indigo-500/30 space-y-3.5">
+          <div className="p-4 rounded-2xl bg-neutral-950/90 border border-brand-500/30 space-y-3.5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <div className="text-xs font-bold text-indigo-300 flex items-center gap-1.5">
-                  <RefreshCw className="w-3.5 h-3.5 text-indigo-400" />
+                <div className="text-xs font-bold text-brand-300 flex items-center gap-1.5">
+                  <RefreshCw className="w-3.5 h-3.5 text-brand-400" />
                   <span>Daily Planner Synchronization Rules</span>
                 </div>
                 <p className="text-[11px] text-neutral-400 mt-0.5">
@@ -1019,7 +1020,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                   aria-label="Synchronization Method"
                   value={syncMethod}
                   onChange={(e) => setSyncMethod(e.target.value as GoalSyncMethod)}
-                  className="w-full px-3 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
+                  className="w-full px-3 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-brand-500"
                 >
                   <option value="daily_planner_name">Daily Planner Task Name (Automatic)</option>
                   <option value="manual_links">Manual Activity Linking Only</option>
@@ -1043,7 +1044,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                             setPrimaryMatchName(title.trim());
                             setPrimaryMatchTouched(true);
                           }}
-                          className="text-[10px] text-indigo-400 hover:text-indigo-300 font-semibold"
+                          className="text-[10px] text-brand-400 hover:text-brand-300 font-semibold"
                         >
                           Use Goal Title
                         </button>
@@ -1058,7 +1059,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                         setPrimaryMatchTouched(true);
                       }}
                       placeholder="e.g. JavaScript Project 1"
-                      className="w-full px-3 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
+                      className="w-full px-3 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-brand-500"
                     />
                   </div>
 
@@ -1079,12 +1080,12 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                           }
                         }}
                         placeholder="e.g. JavaScript Project 1 Debugging"
-                        className="flex-1 px-3 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
+                        className="flex-1 px-3 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-brand-500"
                       />
                       <button
                         type="button"
                         onClick={handleAddAlias}
-                        className="px-3 py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-xs font-semibold shrink-0"
+                        className="px-3 py-2 rounded-xl bg-brand-600/20 hover:bg-brand-600/30 text-brand-300 border border-brand-500/30 text-xs font-semibold shrink-0"
                       >
                         Add Alias
                       </button>
@@ -1094,13 +1095,13 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
 
                 {configuredMatchingNames.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[10px] uppercase tracking-wider font-bold text-neutral-500 mr-1">
-                      Active Match Names:
+                    <span className="text-[11px] font-medium text-neutral-400 mr-1">
+                      Active match names:
                     </span>
                     {configuredMatchingNames.map((name, idx) => (
                       <span
                         key={name}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-indigo-950 text-indigo-300 border border-indigo-500/40 text-[11px] font-semibold"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-brand-950 text-brand-300 border border-brand-500/40 text-[11px] font-semibold"
                       >
                         <span>{name}</span>
                         {idx > 0 && (
@@ -1108,7 +1109,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                             type="button"
                             onClick={() => handleRemoveAlias(name)}
                             aria-label={`Remove alias ${name}`}
-                            className="text-indigo-300 hover:text-indigo-100"
+                            className="text-brand-300 hover:text-brand-100"
                           >
                             <X className="w-3 h-3" />
                           </button>
@@ -1128,25 +1129,25 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
             {/* Live Goal Synchronization Summary Card */}
             <div className="p-3 rounded-xl bg-neutral-900/90 border border-neutral-800 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px]">
               <div>
-                <div className="text-[10px] uppercase font-bold text-neutral-500">Matched Planner Records</div>
-                <div className="font-mono font-semibold text-indigo-400 mt-0.5">
+                <div className="text-[11px] font-medium text-neutral-400">Matched planner records</div>
+                <div className="font-mono font-semibold text-brand-400 mt-0.5">
                   {previewProgress.completedMatchedRecordsCount} completed / {previewProgress.matchedRecordsCount} in window
                 </div>
               </div>
               <div>
-                <div className="text-[10px] uppercase font-bold text-neutral-500">Accumulated / Target</div>
+                <div className="text-[11px] font-medium text-neutral-400">Accumulated / Target</div>
                 <div className="font-mono font-semibold text-emerald-400 mt-0.5">
                   {previewProgress.currentValue} / {targetValue || 0} {unit}
                 </div>
               </div>
               <div>
-                <div className="text-[10px] uppercase font-bold text-neutral-500">Remaining</div>
+                <div className="text-[11px] font-medium text-neutral-400">Remaining</div>
                 <div className="font-mono font-semibold text-amber-400 mt-0.5">
                   {previewProgress.remaining} {unit} ({previewProgress.percentage}%)
                 </div>
               </div>
               <div>
-                <div className="text-[10px] uppercase font-bold text-neutral-500">Last Synced</div>
+                <div className="text-[11px] font-medium text-neutral-400">Last synced</div>
                 <div className="font-mono text-neutral-300 mt-0.5">
                   {lastSyncedAt || (goalToEdit?.lastSyncedAt ? new Date(goalToEdit.lastSyncedAt).toLocaleTimeString() : 'Live')}
                 </div>
@@ -1160,7 +1161,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <label className="text-xs font-bold text-neutral-200 flex items-center gap-1.5">
-                  <Layers className="w-4 h-4 text-indigo-400" />
+                  <Layers className="w-4 h-4 text-brand-400" />
                   <span>
                     Linked Daily Planner Activities & Tasks ({linkedScheduleBlockIds.length + linkedTaskIds.length} linked)
                   </span>
@@ -1206,8 +1207,8 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                   }}
                   className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
                     inlineCreateType === 'task'
-                      ? 'bg-indigo-600 text-white border-indigo-500'
-                      : 'bg-indigo-600/15 text-indigo-300 border-indigo-500/30 hover:bg-indigo-600/25'
+                      ? 'bg-brand-600 text-white border-brand-500'
+                      : 'bg-brand-600/15 text-brand-300 border-brand-500/30 hover:bg-brand-600/25'
                   }`}
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -1253,10 +1254,10 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
 
             {/* Inline Quick-Create Drawer (Option B) */}
             {inlineCreateType && (
-              <div className="p-4 rounded-2xl bg-neutral-950 border border-indigo-500/30 shadow-lg space-y-3 animate-in fade-in duration-150">
+              <div className="p-4 rounded-2xl bg-neutral-950 border border-brand-500/30 shadow-lg space-y-3 animate-in fade-in duration-150">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-neutral-200 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+                    <Sparkles className="w-3.5 h-3.5 text-brand-400" />
                     <span>
                       {inlineCreateType === 'planner' ? 'Create & Link Daily Planner Block' : 'Create & Link Task'}
                     </span>
@@ -1283,7 +1284,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                         ? 'Activity title (e.g. JAVASCRIPT PROJECT 1)...'
                         : 'Task title (e.g. Review Dijkstra Algorithm)...'
                     }
-                    className="w-full px-3 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-100 text-xs placeholder:text-neutral-500 outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-100 text-xs placeholder:text-neutral-500 outline-none focus:border-brand-500"
                   />
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
@@ -1368,7 +1369,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                         type="checkbox"
                         checked={newActivityCountAsWork}
                         onChange={(e) => setNewActivityCountAsWork(e.target.checked)}
-                        className="rounded border-neutral-700 text-indigo-600 focus:ring-0 cursor-pointer"
+                        className="rounded border-neutral-700 text-brand-600 focus:ring-0 cursor-pointer"
                       />
                       <span>Count toward Working Time (eligible to fuel duration goals)</span>
                     </label>
@@ -1389,7 +1390,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                   <button
                     type="button"
                     onClick={handleInlineCreate}
-                    className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-xs flex items-center gap-1.5"
+                    className="px-3.5 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-500 text-white text-xs font-semibold shadow-xs flex items-center gap-1.5"
                   >
                     <Check className="w-3.5 h-3.5" />
                     <span>Create & Link Activity</span>
@@ -1447,12 +1448,12 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
             {/* Real-time Summary Status Bar */}
             <div className="p-3.5 rounded-2xl bg-neutral-950/90 border border-neutral-800/80 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-indigo-600/15 text-indigo-400 flex items-center justify-center shrink-0">
+                <div className="w-8 h-8 rounded-xl bg-brand-600/15 text-brand-400 flex items-center justify-center shrink-0">
                   <Layers className="w-4 h-4" />
                 </div>
                 <div>
-                  <div className="text-[10px] uppercase font-bold tracking-wider text-neutral-500">
-                    Linked Items
+                  <div className="text-[11px] font-medium text-neutral-400">
+                    Linked items
                   </div>
                   <div className="font-semibold text-neutral-200">
                     {linkedScheduleBlockIds.length + linkedTaskIds.length} items (
@@ -1466,8 +1467,8 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                   <Clock className="w-4 h-4" />
                 </div>
                 <div>
-                  <div className="text-[10px] uppercase font-bold tracking-wider text-neutral-500">
-                    Eligible Actual Work
+                  <div className="text-[11px] font-medium text-neutral-400">
+                    Eligible actual work
                   </div>
                   <div className="font-semibold text-sky-400 font-mono">
                     {formatDuration(totalEligibleActualMinutes)}
@@ -1480,8 +1481,8 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                   <Target className="w-4 h-4" />
                 </div>
                 <div>
-                  <div className="text-[10px] uppercase font-bold tracking-wider text-neutral-500">
-                    Live Progress
+                  <div className="text-[11px] font-medium text-neutral-400">
+                    Live progress
                   </div>
                   <div className="font-semibold text-emerald-400 font-mono">
                     {liveProgressDisplay}
@@ -1522,7 +1523,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                     onClick={() => setActivitySourceFilter('tasks')}
                     className={`px-3 py-1 rounded-lg font-medium transition-colors ${
                       activitySourceFilter === 'tasks'
-                        ? 'bg-indigo-600/30 text-indigo-300 border border-indigo-500/30'
+                        ? 'bg-brand-600/30 text-brand-300 border border-brand-500/30'
                         : 'text-neutral-400 hover:text-neutral-200'
                     }`}
                   >
@@ -1535,7 +1536,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                     type="checkbox"
                     checked={showSelectedOnly}
                     onChange={(e) => setShowSelectedOnly(e.target.checked)}
-                    className="rounded border-neutral-700 text-indigo-600 focus:ring-0 cursor-pointer"
+                    className="rounded border-neutral-700 text-brand-600 focus:ring-0 cursor-pointer"
                   />
                   <span>Selected Only ({linkedScheduleBlockIds.length + linkedTaskIds.length})</span>
                 </label>
@@ -1550,7 +1551,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                     value={activitySearchQuery}
                     onChange={(e) => setActivitySearchQuery(e.target.value)}
                     placeholder="Search activities by title..."
-                    className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-200 placeholder:text-neutral-500 text-xs outline-none focus:border-indigo-500"
+                    className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-200 placeholder:text-neutral-500 text-xs outline-none focus:border-brand-500"
                   />
                   {activitySearchQuery && (
                     <button
@@ -1568,7 +1569,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                     aria-label="Filter activities by date range"
                     value={activityDateFilter}
                     onChange={(e) => setActivityDateFilter(e.target.value as any)}
-                    className="w-full px-2.5 py-1.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-300 text-xs outline-none focus:border-indigo-500"
+                    className="w-full px-2.5 py-1.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-300 text-xs outline-none focus:border-brand-500"
                   >
                     <option value="all">All Dates</option>
                     <option value="goal_period">Goal Period ({startDate}–{targetDate})</option>
@@ -1584,7 +1585,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                     aria-label="Filter activities by category"
                     value={activityCategoryFilter}
                     onChange={(e) => setActivityCategoryFilter(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-300 text-xs outline-none focus:border-indigo-500"
+                    className="w-full px-2.5 py-1.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-300 text-xs outline-none focus:border-brand-500"
                   >
                     <option value="all">All Categories</option>
                     {categories.map((c) => (
@@ -1600,7 +1601,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                     aria-label="Filter activities by completion status"
                     value={activityStatusFilter}
                     onChange={(e) => setActivityStatusFilter(e.target.value as any)}
-                    className="w-full px-2.5 py-1.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-300 text-xs outline-none focus:border-indigo-500"
+                    className="w-full px-2.5 py-1.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-300 text-xs outline-none focus:border-brand-500"
                   >
                     <option value="all">All Statuses</option>
                     <option value="completed">Completed</option>
@@ -1613,7 +1614,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                     aria-label="Filter activities by linked status"
                     value={activityLinkedFilter}
                     onChange={(e) => setActivityLinkedFilter(e.target.value as any)}
-                    className="w-full px-2.5 py-1.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-300 text-xs outline-none focus:border-indigo-500"
+                    className="w-full px-2.5 py-1.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-300 text-xs outline-none focus:border-brand-500"
                   >
                     <option value="all">All Link Status</option>
                     <option value="linked">Linked Only</option>
@@ -1646,7 +1647,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                       key={`${item.sourceType}-${item.id}`}
                       className={`flex items-center justify-between p-2.5 rounded-xl cursor-pointer transition-colors text-xs ${
                         isChecked
-                          ? 'bg-indigo-600/15 border border-indigo-500/35 text-indigo-100 shadow-xs'
+                          ? 'bg-brand-600/15 border border-brand-500/35 text-brand-100 shadow-xs'
                           : 'hover:bg-neutral-900 border border-transparent text-neutral-300'
                       }`}
                     >
@@ -1661,15 +1662,15 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                               toggleLinkedTask(item.id);
                             }
                           }}
-                          className="rounded border-neutral-700 text-indigo-600 focus:ring-0 cursor-pointer shrink-0"
+                          className="rounded border-neutral-700 text-brand-600 focus:ring-0 cursor-pointer shrink-0"
                         />
 
                         {/* Source type badge */}
                         <span
-                          className={`text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider shrink-0 ${
+                          className={`text-[10px] px-1.5 py-0.5 rounded-[6px] font-medium shrink-0 ${
                             isPlanner
                               ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
-                              : 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
+                              : 'bg-brand-500/15 text-brand-300 border border-brand-500/30'
                           }`}
                         >
                           {isPlanner ? 'Planner' : 'Task'}
@@ -1701,7 +1702,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                                 item.includeInWorkingTime
                                   ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                                   : isChecked && progressMethod === 'automatic_time'
-                                  ? 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
+                                  ? 'bg-brand-500/15 text-brand-300 border border-brand-500/30'
                                   : 'bg-neutral-800 text-neutral-500 border border-neutral-700'
                               }`}
                               title={
@@ -1759,7 +1760,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
           <div className="space-y-2 pt-2 border-t border-neutral-800">
             <div className="flex items-center justify-between">
               <label className="text-xs font-semibold text-neutral-300 flex items-center gap-1.5">
-                <Repeat className="w-3.5 h-3.5 text-indigo-400" />
+                <Repeat className="w-3.5 h-3.5 text-brand-400" />
                 <span>Explicitly Linked Habits ({linkedHabitIds.length} selected)</span>
               </label>
             </div>
@@ -1777,7 +1778,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                       key={h.id}
                       className={`flex items-center justify-between p-2 rounded-lg cursor-pointer transition-colors text-xs ${
                         isChecked
-                          ? 'bg-indigo-600/15 border border-indigo-500/30 text-indigo-200'
+                          ? 'bg-brand-600/15 border border-brand-500/30 text-brand-200'
                           : 'hover:bg-neutral-900 border border-transparent text-neutral-300'
                       }`}
                     >
@@ -1786,7 +1787,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
                           type="checkbox"
                           checked={isChecked}
                           onChange={() => toggleLinkedHabit(h.id)}
-                          className="rounded border-neutral-700 text-indigo-600 focus:ring-0"
+                          className="rounded border-neutral-700 text-brand-600 focus:ring-0"
                         />
                         <span className="font-medium">{h.name}</span>
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-400">
@@ -1806,7 +1807,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
           {/* 7. Optional Notes */}
           <div className="pt-2 border-t border-neutral-800">
             <label className="block text-xs font-semibold text-neutral-300 mb-1.5 flex items-center gap-1.5">
-              <FileText className="w-3.5 h-3.5 text-indigo-400" />
+              <FileText className="w-3.5 h-3.5 text-brand-400" />
               <span>Notes & Strategy (Optional)</span>
             </label>
             <textarea
@@ -1834,7 +1835,7 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, goalToEdit, onClos
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-sm transition-colors flex items-center gap-1.5"
+                className="px-5 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white text-xs font-semibold shadow-sm transition-colors flex items-center gap-1.5"
               >
                 <Check className="w-4 h-4" />
                 <span>{isEdit ? 'Save Goal Configuration' : 'Create Goal'}</span>

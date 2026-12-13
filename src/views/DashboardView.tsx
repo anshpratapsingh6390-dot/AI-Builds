@@ -1,24 +1,18 @@
-import React, { useState, useMemo } from 'react';
+import React, { type CSSProperties, useCallback, useMemo, useState } from 'react';
+import { AnimatePresence } from 'motion/react';
 import {
+  Award,
+  Check,
   CheckCircle2,
   Clock,
-  Repeat,
-  Target,
-  Sparkles,
-  ArrowUpRight,
-  Play,
-  Check,
-  Calendar,
-  AlertCircle,
-  AlertTriangle,
-  Plus,
   Flame,
-  Zap,
-  RotateCcw,
-  Trash2,
+  Pause,
+  Play,
+  Square,
+  CalendarClock,
 } from 'lucide-react';
-import { useLifeOS } from '../context/LifeOSContext';
-import { StatCard } from '../components/StatCard';
+import { useLifeOS, useTimerElapsed } from '../context/LifeOSContext';
+import { useUndoToast } from '../context/UndoToastContext';
 import { ScoreModal } from '../components/ScoreModal';
 import { ConfirmModal } from '../components/ConfirmModal';
 import {
@@ -29,16 +23,90 @@ import {
   calculateScheduleAdherence,
   calculateTaskCompletionRate,
   calculateCreditedWorkingTime,
-  doesBlockMatchGoalByName,
   generateDeterministicInsights,
   isHabitScheduledOnDate,
 } from '../utils/rules';
-import { formatDuration, parseDate } from '../utils/dateUtils';
-import { ViewType } from '../components/AppSidebar';
+import {
+  formatDateIso,
+  formatDuration,
+  parseDate,
+  timeToMinutes,
+} from '../utils/dateUtils';
+import type { ViewType } from '../components/AppSidebar';
+import type { Habit, ScheduleBlock, Task } from '../types';
+import { Waterline, PACE_COPY } from '../design/Waterline';
+import { useReady } from '../design/useReady';
+import { RescheduleSheet } from '../design/RescheduleSheet';
+import type { RescheduleTarget } from '../design/RescheduleSheet';
+import { getCatchUpItems } from '../design/reschedule';
+import type { CatchUpItem, RescheduleReason } from '../design/reschedule';
+import {
+  computeGoalPace,
+  formatShortDayHint,
+  toRescheduleTargets,
+} from '../design/uiHelpers';
+import { TodayTaskRow } from '../components/today/TodayTaskRow';
+import { TodayHabitRow } from '../components/today/TodayHabitRow';
+import { CatchUpRow } from '../components/today/CatchUpRow';
+import { TodayBlockSheet } from '../components/today/TodayBlockSheet';
+import { TodayHabitLogSheet } from '../components/today/TodayHabitLogSheet';
 
 interface DashboardViewProps {
   onNavigate: (view: ViewType) => void;
 }
+
+function formatDurationSpaced(minutes: number): string {
+  const abs = Math.max(0, Math.round(minutes));
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  if (h === 0) return `${m} m`;
+  if (m === 0) return `${h} h`;
+  return `${h} h ${m} m`;
+}
+
+function formatElapsedSpaced(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  if (h > 0) return `${h} h ${String(m).padStart(2, '0')} m`;
+  if (m > 0) return `${m} m ${String(rem).padStart(2, '0')} s`;
+  return `${rem} s`;
+}
+
+function formatPaceAmount(amount: number, unit: string): string {
+  const u = (unit || '').trim().toLowerCase();
+  if (u === 'hours' || u === 'hour' || u === 'hrs' || u === 'h') {
+    if (amount < 1) {
+      return `${Math.max(1, Math.round(amount * 60))} min`;
+    }
+    const rounded = Math.round(amount * 10) / 10;
+    return `${rounded} ${rounded === 1 ? 'hour' : 'hours'}`;
+  }
+  const rounded = amount < 10 ? Math.round(amount * 10) / 10 : Math.round(amount);
+  return `${rounded} ${unit || 'units'}`;
+}
+
+/**
+ * Isolated 1-second timer leaf for the Now panel.
+ * Only this tiny component re-renders each second while a timer is running.
+ */
+const NowPanelTimerElapsed = React.memo(function NowPanelTimerElapsed({
+  isPaused,
+}: {
+  isPaused: boolean;
+}) {
+  const elapsedSeconds = useTimerElapsed();
+  return (
+    <span className="text-sm font-medium text-brand-400 tnum">
+      {formatElapsedSpaced(elapsedSeconds)} {isPaused ? 'paused' : 'tracked'}
+    </span>
+  );
+});
+
+type MoveSubject =
+  | { kind: 'task'; task: Task }
+  | { kind: 'block'; block: ScheduleBlock };
 
 export const DashboardView: React.FC<DashboardViewProps> = React.memo(({ onNavigate }) => {
   const {
@@ -50,28 +118,65 @@ export const DashboardView: React.FC<DashboardViewProps> = React.memo(({ onNavig
     goals,
     milestones,
     selectedDate,
+    activeTimer,
     toggleTaskStatus,
-    deleteTask,
-    resetTask,
+    updateTask,
     recordHabitOccurrence,
     updateScheduleBlock,
     deleteScheduleBlock,
     resetScheduleBlock,
+    rescheduleTask,
+    rescheduleBlock,
     startTimer,
+    pauseTimer,
+    resumeTimer,
+    stopAndSaveTimer,
     setQuickAddOpen,
     setQuickAddType,
     settings,
   } = useLifeOS();
+  const { showToast } = useUndoToast();
 
   const [scoreModalOpen, setScoreModalOpen] = useState(false);
+  const [showCompletedTasks, setShowCompletedTasks] = useState(false);
+  const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
   const [deleteBlockId, setDeleteBlockId] = useState<string | null>(null);
-  const [deleteTaskId, setDeleteTaskId] = useState<string | null>(null);
+  const [habitLogTarget, setHabitLogTarget] = useState<Habit | null>(null);
+  const [moveSubject, setMoveSubject] = useState<MoveSubject | null>(null);
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const ready = useReady();
 
-  // Filter entities for selectedDate
+  const realToday = formatDateIso(new Date());
+
+  // Compute current local minutes once per selectedDate visit (no new setInterval).
+  const nowMinutes = useMemo(() => {
+    if (selectedDate !== realToday) return null;
+    const d = new Date();
+    return d.getHours() * 60 + d.getMinutes();
+  }, [selectedDate, realToday]);
+
+  // Entities for selectedDate (matches Tasks screen and analytics.ts: due that day, not cancelled/skipped)
   const todayTasks = useMemo(
-    () => tasks.filter((t) => t.dueDate === selectedDate || t.startDate === selectedDate),
+    () =>
+      tasks.filter(
+        (t) =>
+          t.dueDate === selectedDate &&
+          t.status !== 'cancelled' &&
+          t.status !== 'skipped'
+      ),
     [tasks, selectedDate]
   );
+
+  const openTodayTasks = useMemo(
+    () => todayTasks.filter((t) => t.status !== 'completed'),
+    [todayTasks]
+  );
+
+  const completedTodayTasks = useMemo(
+    () => todayTasks.filter((t) => t.status === 'completed'),
+    [todayTasks]
+  );
+
   const todayBlocks = useMemo(
     () =>
       scheduleBlocks
@@ -80,35 +185,28 @@ export const DashboardView: React.FC<DashboardViewProps> = React.memo(({ onNavig
     [scheduleBlocks, selectedDate]
   );
 
-  // Scheduled habits for selectedDate
   const todayHabits = useMemo(
     () => habits.filter((h) => isHabitScheduledOnDate(h, selectedDate)),
     [habits, selectedDate]
   );
 
-  // Today's habit occurrences map
   const occMap = useMemo(() => {
     const map = new Map<string, (typeof occurrences)[number]>();
-    occurrences.forEach((occ) => {
+    for (const occ of occurrences) {
       if (occ.date === selectedDate) {
         map.set(occ.habitId, occ);
       }
-    });
+    }
     return map;
   }, [occurrences, selectedDate]);
 
-  // Today's unified credited working time
-  const workingTimeMetrics = useMemo(() => {
-    return calculateCreditedWorkingTime(selectedDate, scheduleBlocks, timeSessions, tasks);
-  }, [selectedDate, scheduleBlocks, timeSessions, tasks]);
-
-  const blockTimeMap = useMemo(() => {
-    return new Map(workingTimeMetrics.blockBreakdown.map((b) => [b.blockId, b]));
-  }, [workingTimeMetrics]);
-
+  // Metrics from shared rules (single source of truth)
+  const workingTimeMetrics = useMemo(
+    () => calculateCreditedWorkingTime(selectedDate, scheduleBlocks, timeSessions, tasks),
+    [selectedDate, scheduleBlocks, timeSessions, tasks]
+  );
   const todayTrackedMinutes = workingTimeMetrics.totalTrackedMinutes;
 
-  // Metrics calculations
   const taskMetrics = useMemo(() => calculateTaskCompletionRate(todayTasks), [todayTasks]);
   const habitMetrics = useMemo(
     () => calculateHabitCompletionRate(habits, occurrences, selectedDate),
@@ -118,8 +216,6 @@ export const DashboardView: React.FC<DashboardViewProps> = React.memo(({ onNavig
     () => calculateScheduleAdherence(todayBlocks, timeSessions),
     [todayBlocks, timeSessions]
   );
-
-  // Overall Productivity Score
   const scoreResult = useMemo(
     () =>
       calculateProductivityScore(
@@ -131,745 +227,896 @@ export const DashboardView: React.FC<DashboardViewProps> = React.memo(({ onNavig
     [taskMetrics.rate, habitMetrics.rate, schedMetrics.adherenceRate, settings.productivityWeights]
   );
 
-  // Habit streaks map
   const { habitStreakMap, topStreakHabit } = useMemo(() => {
-    const map = new Map<string, { current: number; best: number }>();
+    const map = new Map<string, number>();
     let top: { name: string; streak: number } | undefined;
-    todayHabits.forEach((h) => {
+    for (const h of todayHabits) {
       const s = calculateHabitStreak(h, occurrences, selectedDate);
-      map.set(h.id, { current: s.currentStreak, best: s.bestStreak });
+      map.set(h.id, s.currentStreak);
       if (!top || s.currentStreak > top.streak) {
         top = { name: h.name, streak: s.currentStreak };
       }
-    });
+    }
     return { habitStreakMap: map, topStreakHabit: top };
   }, [todayHabits, occurrences, selectedDate]);
 
-  // Single source of truth live goal progress calculation
-  const goalProgressMap = useMemo(() => {
-    const map = new Map<string, ReturnType<typeof calculateGoalProgress>>();
-    goals.forEach((g) => {
-      map.set(
-        g.id,
-        calculateGoalProgress(g, timeSessions, tasks, occurrences, milestones, scheduleBlocks, selectedDate)
-      );
+  // Now / Next block selection
+  const { currentBlock, nextBlock } = useMemo(() => {
+    const openBlocks = todayBlocks.filter(
+      (b) => b.status !== 'completed' && b.status !== 'cancelled' && b.status !== 'skipped'
+    );
+    if (openBlocks.length === 0) {
+      return { currentBlock: null as ScheduleBlock | null, nextBlock: null as ScheduleBlock | null };
+    }
+
+    const active = openBlocks.find((b) => {
+      if (b.status === 'in_progress') return true;
+      if (nowMinutes === null) return false;
+      const s = timeToMinutes(b.startTime);
+      const e = timeToMinutes(b.endTime);
+      return nowMinutes >= s && nowMinutes < (e > s ? e : 24 * 60);
     });
-    return map;
-  }, [goals, timeSessions, tasks, occurrences, milestones, scheduleBlocks, selectedDate]);
 
-  // Active goals (max 3 for dashboard) - filter out archived and failed/completed
-  const activeGoals = useMemo(() => {
-    return goals
-      .filter((g) => {
-        if (g.isArchived || g.status === 'archived') return false;
-        const prog = goalProgressMap.get(g.id);
-        const st = prog?.status || g.status;
-        return st === 'active' || st === 'in_progress';
-      })
-      .slice(0, 3);
-  }, [goals, goalProgressMap]);
+    if (active) {
+      const activeIdx = openBlocks.findIndex((b) => b.id === active.id);
+      return {
+        currentBlock: active,
+        nextBlock: openBlocks[activeIdx + 1] ?? null,
+      };
+    }
 
-  const completedGoalsCount = useMemo(() => {
-    return goals.filter((g) => {
-      if (g.isArchived || g.status === 'archived') return false;
-      const prog = goalProgressMap.get(g.id);
-      return (prog?.status || g.status) === 'completed';
-    }).length;
-  }, [goals, goalProgressMap]);
+    const upcomingIdx =
+      nowMinutes !== null
+        ? openBlocks.findIndex((b) => timeToMinutes(b.startTime) >= nowMinutes)
+        : 0;
+    const pickedIdx = upcomingIdx >= 0 ? upcomingIdx : 0;
+    return {
+      currentBlock: openBlocks[pickedIdx] ?? null,
+      nextBlock: openBlocks[pickedIdx + 1] ?? null,
+    };
+  }, [todayBlocks, nowMinutes]);
 
-  // Rule-based insights
-  const insights = useMemo(
-    () =>
-      generateDeterministicInsights({
-        todayTasksCompleted: taskMetrics.completed,
-        todayTasksPlanned: taskMetrics.totalPlanned,
-        todayHabitsCompleted: habitMetrics.completedCount,
-        todayHabitsScheduled: habitMetrics.scheduledCount,
-        todayTrackedMinutes,
-        todayPlannedMinutes: schedMetrics.totalPlannedMinutes,
-        topHabitStreak: topStreakHabit,
-        activeGoals: activeGoals.map((g) => {
-          const prog = goalProgressMap.get(g.id);
-          return {
-            title: g.title,
-            remaining: prog ? prog.remaining : Math.max(0, g.targetValue - g.currentValue),
-            unit: g.unit,
-          };
-        }),
-      }),
-    [
-      taskMetrics,
-      habitMetrics,
-      todayTrackedMinutes,
-      schedMetrics.totalPlannedMinutes,
-      topStreakHabit,
-      activeGoals,
-      goalProgressMap,
-    ]
+  // Catch up items (overdue tasks & slipped blocks)
+  const catchUpItems = useMemo(
+    () => getCatchUpItems({ tasks, scheduleBlocks, today: realToday }),
+    [tasks, scheduleBlocks, realToday]
   );
 
-  const parsedDate = parseDate(selectedDate);
-  const dayName = parsedDate.toLocaleDateString('en-US', { weekday: 'long' });
-  const monthDay = parsedDate.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+  // Goals this month (up to 3 active goals)
+  const goalsForSideColumn = useMemo(() => {
+    const active = goals
+      .filter((g) => !g.isArchived && g.status !== 'archived' && g.status !== 'completed' && g.status !== 'failed')
+      .map((g) => {
+        const prog = calculateGoalProgress(
+          g,
+          timeSessions,
+          tasks,
+          occurrences,
+          milestones,
+          scheduleBlocks,
+          selectedDate
+        );
+        const pace = computeGoalPace(
+          {
+            startDate: g.startDate,
+            targetDate: g.targetDate,
+            targetValue: g.targetValue,
+            currentValue: prog.currentValue,
+            status: prog.status || g.status,
+          },
+          prog.percentage,
+          selectedDate
+        );
+        return { goal: g, prog, pace };
+      })
+      .filter((item) => (item.prog.status || item.goal.status) !== 'completed')
+      .sort((a, b) => a.goal.targetDate.localeCompare(b.goal.targetDate));
+
+    return active.slice(0, 3);
+  }, [goals, timeSessions, tasks, occurrences, milestones, scheduleBlocks, selectedDate]);
+
+  // What stands out (at most 2 items from generateDeterministicInsights)
+  const standOutItems = useMemo(() => {
+    return generateDeterministicInsights({
+      todayTasksCompleted: taskMetrics.completed,
+      todayTasksPlanned: taskMetrics.totalPlanned,
+      todayHabitsCompleted: habitMetrics.completedCount,
+      todayHabitsScheduled: habitMetrics.scheduledCount,
+      todayTrackedMinutes,
+      todayPlannedMinutes: schedMetrics.totalPlannedMinutes,
+      topHabitStreak: topStreakHabit,
+      activeGoals: goalsForSideColumn.map(({ goal, prog }) => ({
+        title: goal.title,
+        remaining: prog.remaining,
+        unit: goal.unit,
+      })),
+    }).slice(0, 2);
+  }, [
+    taskMetrics,
+    habitMetrics,
+    todayTrackedMinutes,
+    schedMetrics.totalPlannedMinutes,
+    topStreakHabit,
+    goalsForSideColumn,
+  ]);
+
+  // One natural summary sentence hiding zero-denominator parts
+  const summarySentence = useMemo(() => {
+    const doneClauses: string[] = [];
+    if (taskMetrics.totalPlanned > 0) {
+      doneClauses.push(`${taskMetrics.completed} of ${taskMetrics.totalPlanned} tasks`);
+    }
+    if (habitMetrics.scheduledCount > 0) {
+      doneClauses.push(`${habitMetrics.completedCount} of ${habitMetrics.scheduledCount} habits`);
+    }
+    const trackedClause =
+      todayTrackedMinutes > 0 ? `tracked ${formatDurationSpaced(todayTrackedMinutes)}` : null;
+
+    if (doneClauses.length === 2 && trackedClause) {
+      return `You have finished ${doneClauses[0]} and ${doneClauses[1]}, and ${trackedClause}.`;
+    }
+    if (doneClauses.length === 2) {
+      return `You have finished ${doneClauses[0]} and ${doneClauses[1]}.`;
+    }
+    if (doneClauses.length === 1 && trackedClause) {
+      return `You have finished ${doneClauses[0]} and ${trackedClause}.`;
+    }
+    if (doneClauses.length === 1) {
+      return `You have finished ${doneClauses[0]}.`;
+    }
+    if (trackedClause) {
+      return `You have ${trackedClause}.`;
+    }
+    return 'Nothing planned yet for this day.';
+  }, [taskMetrics, habitMetrics, todayTrackedMinutes]);
+
+  const dateHeading = useMemo(() => {
+    const d = parseDate(selectedDate);
+    const weekday = d.toLocaleDateString('en-GB', { weekday: 'long' });
+    const day = d.getDate();
+    const month = d.toLocaleDateString('en-GB', { month: 'long' });
+    return `${weekday}, ${day} ${month}`;
+  }, [selectedDate]);
+
+  const rescheduleTargets: RescheduleTarget[] = useMemo(
+    () => toRescheduleTargets(realToday, settings.weekStartDay, true),
+    [realToday, settings.weekStartDay]
+  );
+
+  // Memoised row handlers
+  const handleToggleTask = useCallback(
+    (taskId: string) => {
+      void toggleTaskStatus(taskId);
+    },
+    [toggleTaskStatus]
+  );
+
+  const handleOpenMoveTask = useCallback((task: Task) => {
+    setMoveError(null);
+    setMoveSubject({ kind: 'task', task });
+  }, []);
+
+  const handleOpenMoveBlock = useCallback((block: ScheduleBlock) => {
+    setMoveError(null);
+    setMoveSubject({ kind: 'block', block });
+  }, []);
+
+  const handleActivateHabit = useCallback(
+    (habit: Habit) => {
+      if (habit.targetType === 'binary') {
+        const occ = occMap.get(habit.id);
+        const isDone = occ?.status === 'completed';
+        void recordHabitOccurrence(
+          habit.id,
+          selectedDate,
+          isDone ? 'missed' : 'completed',
+          isDone ? 0 : habit.targetQuantity,
+          0
+        );
+      } else {
+        setHabitLogTarget(habit);
+      }
+    },
+    [occMap, recordHabitOccurrence, selectedDate]
+  );
+
+  const handleCatchUpMove = useCallback(
+    (item: CatchUpItem) => {
+      setMoveError(null);
+      if (item.kind === 'task') {
+        const task = tasks.find((t) => t.id === item.id);
+        if (task) setMoveSubject({ kind: 'task', task });
+      } else {
+        const block = scheduleBlocks.find((b) => b.id === item.id);
+        if (block) setMoveSubject({ kind: 'block', block });
+      }
+    },
+    [tasks, scheduleBlocks]
+  );
+
+  const handleCatchUpDone = useCallback(
+    (item: CatchUpItem) => {
+      if (item.kind === 'task') {
+        void toggleTaskStatus(item.id);
+      } else {
+        const block = scheduleBlocks.find((b) => b.id === item.id);
+        if (block) {
+          void updateScheduleBlock(block.id, {
+            status: 'completed',
+            actualDuration:
+              block.actualDuration > 0 ? block.actualDuration : block.plannedDuration,
+          });
+        }
+      }
+    },
+    [scheduleBlocks, toggleTaskStatus, updateScheduleBlock]
+  );
+
+  const handleCatchUpDrop = useCallback(
+    (item: CatchUpItem) => {
+      if (item.kind === 'task') {
+        void updateTask(item.id, { status: 'cancelled' });
+      } else {
+        void updateScheduleBlock(item.id, { status: 'cancelled' });
+      }
+    },
+    [updateTask, updateScheduleBlock]
+  );
+
+  const handleConfirmMove = useCallback(
+    async ({ date, reason }: { date: string; reason?: RescheduleReason }) => {
+      if (!moveSubject) return;
+      setMoveError(null);
+
+      if (moveSubject.kind === 'task') {
+        const res = await rescheduleTask(moveSubject.task.id, date, reason);
+        if (!res.ok) {
+          setMoveError(res.error);
+          return;
+        }
+        setMoveSubject(null);
+        showToast(`Moved to ${formatShortDayHint(date)}.`, { undoSnapshot: res.snapshot });
+      } else {
+        const res = await rescheduleBlock(moveSubject.block.id, date, { reason });
+        if (!res.ok) {
+          setMoveError(res.error);
+          return;
+        }
+        setMoveSubject(null);
+        showToast(`Moved to ${formatShortDayHint(date)}.`, { undoSnapshot: res.snapshot });
+      }
+    },
+    [moveSubject, rescheduleTask, rescheduleBlock, showToast]
+  );
+
+  const handleSelectRibbonBlock = useCallback((blockId: string) => {
+    setEditingBlockId(blockId);
+  }, []);
+
+  const handleStartBlockTimer = useCallback(
+    (block: ScheduleBlock) => {
+      startTimer({
+        title: block.title,
+        category: block.category,
+        linkedTaskId: block.linkedTaskId,
+        linkedHabitId: block.linkedHabitId,
+        linkedGoalId: block.linkedGoalId,
+        linkedScheduleBlockId: block.id,
+      });
+    },
+    [startTimer]
+  );
+
+  const handleStopTimer = useCallback(() => {
+    void stopAndSaveTimer();
+  }, [stopAndSaveTimer]);
+
+  const editingBlock = useMemo(
+    () => (editingBlockId ? todayBlocks.find((b) => b.id === editingBlockId) ?? null : null),
+    [editingBlockId, todayBlocks]
+  );
 
   return (
-    <div className="space-y-6 pb-12 animate-in fade-in duration-200">
-      {/* Welcome & Overview Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-400">
-            <span>{dayName}</span>
-            <span>•</span>
-            <span className="text-neutral-400">{monthDay}</span>
+    <div className="space-y-7 pb-10">
+      {/* 1. Productivity Cockpit Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="space-y-1">
+          <div className="text-xs font-medium text-brand-400">
+            {dateHeading}
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-neutral-100 mt-0.5 tracking-tight">
+          <h1 className="font-display text-[28px] sm:text-[32px] font-semibold tracking-tight text-ink leading-tight">
             Productivity Cockpit
           </h1>
+          <p className="text-sm text-ink-soft leading-relaxed tnum">
+            {summarySentence}
+          </p>
         </div>
 
-        {/* Action quick links */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5 shrink-0">
           <button
+            type="button"
             onClick={() => {
-              setQuickAddType('time');
+              setQuickAddType('schedule');
               setQuickAddOpen(true);
             }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-200 hover:text-white hover:bg-neutral-850 text-xs font-medium transition-colors"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-control border border-line bg-surface hover:bg-rail text-ink text-sm font-medium transition-colors duration-150"
           >
-            <Clock className="w-3.5 h-3.5 text-indigo-400" />
-            <span>Log Time</span>
+            <CalendarClock className="w-4 h-4 text-brand-400" />
+            <span>Plan block</span>
           </button>
           <button
-            onClick={() => onNavigate('planner')}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-200 hover:text-white hover:bg-neutral-850 text-xs font-medium transition-colors"
-          >
-            <Calendar className="w-3.5 h-3.5 text-indigo-400" />
-            <span>Open Planner</span>
-          </button>
-          <button
+            type="button"
             onClick={() => onNavigate('history')}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600/10 border border-indigo-500/20 text-indigo-300 hover:bg-indigo-600/20 text-xs font-medium transition-colors"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-control border border-line bg-surface hover:bg-rail text-ink text-sm font-medium transition-colors duration-150"
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Daily Review</span>
+            <span>Daily review</span>
           </button>
         </div>
       </div>
 
-      {/* KPI Stat Cards Grid */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
-        <StatCard
-          label="Tasks Completed"
-          value={taskMetrics.totalPlanned > 0 ? `${taskMetrics.completed}/${taskMetrics.totalPlanned}` : '0 Planned'}
-          subValue={taskMetrics.rate !== null ? `(${taskMetrics.rate}%)` : undefined}
-          icon={<CheckCircle2 className="w-4 h-4 text-emerald-400" />}
-          accentColor="#10b981"
-          trend={
-            taskMetrics.overdue > 0
-              ? { text: `${taskMetrics.overdue} overdue`, isPositive: false }
-              : taskMetrics.remaining > 0
-              ? { text: `${taskMetrics.remaining} remaining`, isNeutral: true }
-              : { text: 'All tasks clear', isPositive: true }
-          }
+      {/* 2. 4 KPI Stat Cards Row */}
+      <section aria-label="Daily overview metrics" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* KPI 1: Productivity Score */}
+        <button
+          type="button"
+          onClick={() => setScoreModalOpen(true)}
+          className="surface-flat p-4 text-left flex flex-col justify-between gap-2.5 hover:border-brand-400/50 transition-colors duration-150 cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-ink-soft">Productivity score</span>
+            <span className="w-8 h-8 rounded-control bg-brand-950 text-brand-400 flex items-center justify-center shrink-0">
+              <Award className="w-4 h-4" />
+            </span>
+          </div>
+          <div className="flex items-baseline gap-1.5 tnum">
+            <span className="font-display text-3xl font-semibold text-ink">
+              {scoreResult.isInsufficientData || scoreResult.score === null
+                ? '—'
+                : `${Math.round(scoreResult.score)}%`}
+            </span>
+            {!scoreResult.isInsufficientData && scoreResult.score !== null && (
+              <span className="text-xs text-ink-soft">/ 100</span>
+            )}
+          </div>
+          <div className="text-xs text-ink-soft tnum">
+            {scoreResult.isInsufficientData || scoreResult.score === null
+              ? 'Plan tasks or habits to score today'
+              : `Tasks ${taskMetrics.rate === null ? '—' : `${Math.round(taskMetrics.rate)}%`} · Habits ${habitMetrics.rate === null ? '—' : `${Math.round(habitMetrics.rate)}%`} · Plan ${schedMetrics.adherenceRate === null ? '—' : `${Math.round(schedMetrics.adherenceRate)}%`}`}
+          </div>
+        </button>
+
+        {/* KPI 2: Tasks Completed */}
+        <button
+          type="button"
           onClick={() => onNavigate('tasks')}
-        />
+          className="surface-flat p-4 text-left flex flex-col justify-between gap-2.5 hover:border-sky-400/50 transition-colors duration-150 cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-ink-soft">Tasks completed</span>
+            <span className="w-8 h-8 rounded-control bg-sky-950 text-sky-400 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-4 h-4" />
+            </span>
+          </div>
+          <div className="flex items-baseline gap-1.5 tnum">
+            <span className="font-display text-3xl font-semibold text-ink">
+              {taskMetrics.completed}
+            </span>
+            <span className="text-sm text-ink-soft">/ {taskMetrics.totalPlanned}</span>
+          </div>
+          <div className="space-y-1.5" data-ready={ready}>
+            <div className="relative h-1.5 rounded-full bg-rail overflow-hidden">
+              <div
+                className="waterline__fill h-full rounded-full bg-sky-500"
+                style={{ '--w': `${Math.min(100, Math.round(taskMetrics.rate ?? 0))}%` } as CSSProperties}
+              />
+            </div>
+            <div className="text-xs text-ink-soft tnum">
+              {taskMetrics.totalPlanned === 0 || taskMetrics.rate === null
+                ? 'No tasks due today'
+                : `${Math.round(taskMetrics.rate)}% completion rate`}
+            </div>
+          </div>
+        </button>
 
-        <StatCard
-          label="Habits Finished"
-          value={habitMetrics.scheduledCount > 0 ? `${habitMetrics.completedCount}/${habitMetrics.scheduledCount}` : 'None today'}
-          subValue={habitMetrics.rate !== null ? `(${habitMetrics.rate}%)` : undefined}
-          icon={<Repeat className="w-4 h-4 text-indigo-400" />}
-          accentColor="#6366f1"
-          trend={
-            topStreakHabit && topStreakHabit.streak > 0
-              ? { text: `Top streak: ${topStreakHabit.streak}d`, isPositive: true }
-              : { text: 'Consistent routines', isNeutral: true }
-          }
+        {/* KPI 3: Habits Kept */}
+        <button
+          type="button"
           onClick={() => onNavigate('habits')}
-        />
-
-        <StatCard
-          label="Tracked Working Time"
-          value={formatDuration(todayTrackedMinutes)}
-          subValue={
-            workingTimeMetrics.totalPlannedMinutes > 0
-              ? `of ${formatDuration(workingTimeMetrics.totalPlannedMinutes)} planned${
-                  workingTimeMetrics.totalScheduledMinutes > workingTimeMetrics.totalPlannedMinutes
-                    ? ` (${formatDuration(workingTimeMetrics.totalScheduledMinutes)} total)`
-                    : ''
-                }`
-              : workingTimeMetrics.totalScheduledMinutes > 0
-              ? `${formatDuration(workingTimeMetrics.totalScheduledMinutes)} total scheduled`
-              : undefined
-          }
-          icon={<Clock className="w-4 h-4 text-sky-400" />}
-          accentColor="#0ea5e9"
-          trend={
-            workingTimeMetrics.remainingScheduledMinutes > 0
-              ? {
-                  text: `${formatDuration(workingTimeMetrics.remainingScheduledMinutes)} remaining`,
-                  isNeutral: true,
-                }
-              : workingTimeMetrics.varianceMinutes !== 0
-              ? {
-                  text: `${workingTimeMetrics.varianceMinutes >= 0 ? '+' : ''}${formatDuration(workingTimeMetrics.varianceMinutes)} variance`,
-                  isNeutral: true,
-                }
-              : { text: 'On schedule', isPositive: true }
-          }
-          onClick={() => onNavigate('timer')}
-        />
-
-        {/* Productivity Score Card */}
-        {settings.showProductivityScore && (
-          <StatCard
-            label="Productivity Score"
-            value={scoreResult.score !== null ? `${scoreResult.score}%` : 'No Data'}
-            subValue="View breakdown"
-            icon={<Zap className="w-4 h-4 text-amber-400" />}
-            accentColor="#f59e0b"
-            trend={{ text: 'Configurable formula', isNeutral: true }}
-            onClick={() => setScoreModalOpen(true)}
-          />
-        )}
-      </div>
-
-      {/* Transparent Insights Banner */}
-      {insights.length > 0 && (
-        <div className="p-4 rounded-2xl bg-neutral-900/80 border border-neutral-800 space-y-2">
-          <div className="flex items-center gap-2 text-xs font-semibold text-indigo-400">
-            <Sparkles className="w-4 h-4" />
-            <span>Deterministic Productivity Insights</span>
+          className="surface-flat p-4 text-left flex flex-col justify-between gap-2.5 hover:border-emerald-400/50 transition-colors duration-150 cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-ink-soft">Habits kept</span>
+            <span className="w-8 h-8 rounded-control bg-emerald-950 text-emerald-400 flex items-center justify-center shrink-0">
+              <Flame className="w-4 h-4" />
+            </span>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs text-neutral-300">
-            {insights.map((text, idx) => (
-              <div key={idx} className="flex items-start gap-2 bg-neutral-950/60 p-2.5 rounded-xl border border-neutral-850">
-                <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 mt-1.5 shrink-0" />
-                <span>{text}</span>
-              </div>
-            ))}
+          <div className="flex items-baseline gap-1.5 tnum">
+            <span className="font-display text-3xl font-semibold text-ink">
+              {habitMetrics.completedCount}
+            </span>
+            <span className="text-sm text-ink-soft">/ {habitMetrics.scheduledCount}</span>
           </div>
-        </div>
-      )}
-
-      {/* Main 2-Column Section: Schedule & Habits */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Column (2 spans): Today's Schedule Timeline */}
-        <div className="lg:col-span-2 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-indigo-400" />
-              <h2 className="text-base font-bold text-neutral-100">Today's Schedule</h2>
-              <span className="text-xs px-2 py-0.5 rounded-md bg-neutral-800 text-neutral-400">
-                {todayBlocks.length} blocks
-              </span>
+          <div className="space-y-1.5" data-ready={ready}>
+            <div className="relative h-1.5 rounded-full bg-rail overflow-hidden">
+              <div
+                className="waterline__fill h-full rounded-full bg-emerald-500"
+                style={{ '--w': `${Math.min(100, Math.round(habitMetrics.rate ?? 0))}%` } as CSSProperties}
+              />
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => {
-                  setQuickAddType('schedule');
-                  setQuickAddOpen(true);
-                }}
-                className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 flex items-center gap-1"
-              >
-                <Plus className="w-3.5 h-3.5" /> Add Block
-              </button>
-              <button
-                onClick={() => onNavigate('planner')}
-                className="text-xs text-neutral-400 hover:text-neutral-200"
-              >
-                Full Day Timeline →
-              </button>
+            <div className="text-xs text-ink-soft tnum truncate">
+              {habitMetrics.scheduledCount === 0 || habitMetrics.rate === null
+                ? 'No habits scheduled'
+                : topStreakHabit && topStreakHabit.streak > 0
+                ? `${Math.round(habitMetrics.rate)}% · ${topStreakHabit.streak}d top streak`
+                : `${Math.round(habitMetrics.rate)}% consistency today`}
             </div>
           </div>
+        </button>
 
-          {todayBlocks.length === 0 ? (
-            <div className="p-8 rounded-2xl bg-neutral-900/60 border border-neutral-800 text-center space-y-3">
-              <Calendar className="w-8 h-8 text-neutral-600 mx-auto" />
-              <div>
-                <p className="text-sm font-semibold text-neutral-300">No activities scheduled for today</p>
-                <p className="text-xs text-neutral-500 mt-0.5">Plan your deep work, meetings, or workouts into time blocks.</p>
-              </div>
-              <button
-                onClick={() => {
-                  setQuickAddType('schedule');
-                  setQuickAddOpen(true);
-                }}
-                className="px-4 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-750 text-neutral-200 text-xs font-medium border border-neutral-700"
-              >
-                Schedule an Activity
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              {todayBlocks.map((block) => {
-                const isCompleted = block.status === 'completed';
-                const isInProgress = block.status === 'in_progress';
+        {/* KPI 4: Working Time */}
+        <button
+          type="button"
+          onClick={() => onNavigate('planner')}
+          className="surface-flat p-4 text-left flex flex-col justify-between gap-2.5 hover:border-violet-400/50 transition-colors duration-150 cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-ink-soft">Working time</span>
+            <span className="w-8 h-8 rounded-control bg-violet-950 text-violet-400 flex items-center justify-center shrink-0">
+              <Clock className="w-4 h-4" />
+            </span>
+          </div>
+          <div className="flex items-baseline gap-1.5 tnum">
+            <span className="font-display text-3xl font-semibold text-ink">
+              {formatDuration(todayTrackedMinutes)}
+            </span>
+          </div>
+          <div className="text-xs text-ink-soft tnum">
+            {workingTimeMetrics.totalPlannedMinutes > 0
+              ? `of ${formatDuration(workingTimeMetrics.totalPlannedMinutes)} planned (${
+                  workingTimeMetrics.varianceMinutes >= 0 ? '+' : '-'
+                }${formatDuration(Math.abs(workingTimeMetrics.varianceMinutes))})`
+              : todayBlocks.length > 0
+              ? `${todayBlocks.length} blocks scheduled today`
+              : 'No blocks planned yet'}
+          </div>
+        </button>
+      </section>
 
-                return (
-                  <div
-                    key={block.id}
-                    className={`p-4 rounded-xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                      isCompleted
-                        ? 'bg-neutral-950/40 border-neutral-850 opacity-80'
-                        : isInProgress
-                        ? 'bg-indigo-950/20 border-indigo-500/40'
-                        : 'bg-neutral-900/80 border-neutral-800 hover:border-neutral-700'
-                    }`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <button
-                        onClick={() =>
-                          updateScheduleBlock(block.id, {
-                            status: isCompleted ? 'scheduled' : 'completed',
-                            actualDuration: isCompleted
-                              ? 0
-                              : block.actualDuration > 0
-                              ? block.actualDuration
-                              : block.plannedDuration,
-                          })
-                        }
-                        className={`w-5 h-5 rounded-md flex items-center justify-center mt-0.5 border transition-colors ${
-                          isCompleted
-                            ? 'bg-emerald-500 border-emerald-500 text-white'
-                            : 'border-neutral-700 hover:border-neutral-500 text-transparent'
-                        }`}
-                        aria-label={isCompleted ? 'Mark uncompleted' : 'Mark completed'}
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                      </button>
-
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span
-                            className={`text-sm font-semibold ${
-                              isCompleted ? 'line-through text-neutral-500' : 'text-neutral-100'
-                            }`}
-                          >
-                            {block.title}
-                          </span>
-                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-neutral-800 text-neutral-400">
-                            {block.category}
-                          </span>
-                          {(() => {
-                            const connected = goals.filter((g) => {
-                              if (g.isArchived || g.status === 'archived') return false;
-                              if (block.linkedGoalId === g.id || g.linkedScheduleBlockIds?.includes(block.id)) return true;
-                              if (g.startDate && block.date && block.date < g.startDate) return false;
-                              if (g.targetDate && block.date && block.date > g.targetDate) return false;
-                              return doesBlockMatchGoalByName(block.title, g);
-                            });
-                            if (connected.length === 0) return null;
-                            if (block.includeInWorkingTime === false) {
-                              return (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    updateScheduleBlock(block.id, { includeInWorkingTime: true });
-                                  }}
-                                  className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/40 hover:bg-amber-500/25 transition-colors cursor-pointer"
-                                  title="Working time is disabled so this block won't add hours to your goal. Click to enable working time sync."
-                                >
-                                  <AlertTriangle className="w-2.5 h-2.5" />
-                                  <span>{connected[0].title} (Enable Sync)</span>
-                                </button>
-                              );
-                            }
-                            return (
-                              <span
-                                className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                                title={`Syncs with Goal: ${connected.map((g) => g.title).join(', ')}`}
-                              >
-                                <Target className="w-2.5 h-2.5" />
-                                <span>
-                                  {connected[0].title}
-                                  {connected.length > 1 ? ` +${connected.length - 1}` : ''}
-                                </span>
-                              </span>
-                            );
-                          })()}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const currentIsWork = block.includeInWorkingTime !== false;
-                              updateScheduleBlock(block.id, { includeInWorkingTime: !currentIsWork });
-                            }}
-                            className={`inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded-md border transition-all cursor-pointer ${
-                              block.includeInWorkingTime !== false
-                                ? 'bg-indigo-950/60 border-indigo-500/40 text-indigo-300 hover:bg-indigo-900/60'
-                                : 'bg-neutral-900 border-neutral-800 text-neutral-500 hover:text-neutral-300 hover:border-neutral-700'
-                            }`}
-                            title={
-                              block.includeInWorkingTime !== false
-                                ? 'Counts toward Working Time (click to exclude)'
-                                : 'Excluded from Working Time (click to include)'
-                            }
-                          >
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full ${
-                                block.includeInWorkingTime !== false ? 'bg-indigo-400' : 'bg-neutral-600'
-                              }`}
-                            />
-                            <span>
-                              {block.includeInWorkingTime !== false ? 'Work' : 'Personal'}
-                            </span>
-                          </button>
-                        </div>
-
-                        <div className="flex items-center gap-2 text-xs text-neutral-400 mt-1">
-                          <span className="font-mono text-neutral-300">
-                            {block.startTime} – {block.endTime}
-                          </span>
-                          <span>•</span>
-                          <span>{formatDuration(block.plannedDuration)}</span>
-                          {(() => {
-                            const bInfo = blockTimeMap.get(block.id);
-                            const credited = bInfo?.creditedMinutes || (block.includeInWorkingTime !== false ? block.actualDuration : 0) || 0;
-                            const spent = bInfo?.actualSpentMinutes || block.actualDuration || 0;
-                            if (credited > 0) {
-                              return (
-                                <>
-                                  <span>•</span>
-                                  <span className="text-emerald-400 font-medium font-mono text-[11px]">
-                                    {formatDuration(credited)} tracked
-                                  </span>
-                                </>
-                              );
-                            }
-                            if (block.includeInWorkingTime === false && spent > 0) {
-                              return (
-                                <>
-                                  <span>•</span>
-                                  <span className="text-neutral-400 font-medium font-mono text-[11px]">
-                                    {formatDuration(spent)} spent (off work)
-                                  </span>
-                                </>
-                              );
-                            }
-                            return null;
-                          })()}
-                        </div>
-                      </div>
+      {/* Main 2-column layout: ~720px primary + 320px quiet side column */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,720px)_minmax(260px,320px)] gap-8 lg:gap-10 items-start">
+        {/* Primary Column */}
+        <div className="space-y-8 min-w-0">
+          {/* Active Focus Strip (only shown when a timer is running or a block is scheduled today) */}
+          {(activeTimer || currentBlock) && (
+            <section aria-label="Active focus" className="space-y-2">
+              <div className="surface p-4">
+                {activeTimer ? (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1 min-w-0">
+                      <div className="text-xs font-medium text-brand-400">Active timer</div>
+                      <h2 className="font-display text-base font-semibold text-ink truncate">
+                        {activeTimer.title}
+                      </h2>
+                      <NowPanelTimerElapsed isPaused={activeTimer.isPaused} />
                     </div>
 
-                    {/* Quick controls */}
-                    <div className="flex items-center gap-1.5 self-end sm:self-center">
-                      {!isCompleted && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {activeTimer.isPaused ? (
                         <button
-                          onClick={() =>
-                            startTimer({
-                              title: block.title,
-                              category: block.category,
-                              linkedTaskId: block.linkedTaskId,
-                              linkedHabitId: block.linkedHabitId,
-                              linkedGoalId: block.linkedGoalId,
-                              linkedScheduleBlockId: block.id,
-                            })
-                          }
-                          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-750 text-neutral-200 text-xs font-medium border border-neutral-700 transition-colors"
-                          title="Start timer for this block"
+                          type="button"
+                          onClick={resumeTimer}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-control bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium transition-colors duration-150"
                         >
-                          <Play className="w-3 h-3 text-indigo-400" />
-                          <span className="hidden sm:inline">Track Time</span>
+                          <Play className="w-4 h-4" />
+                          <span>Resume</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={pauseTimer}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-control border border-line bg-canvas hover:bg-rail text-ink text-sm font-medium transition-colors duration-150"
+                        >
+                          <Pause className="w-4 h-4" />
+                          <span>Pause</span>
                         </button>
                       )}
-
                       <button
-                        onClick={() => resetScheduleBlock(block.id)}
-                        className="p-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-750 text-neutral-400 hover:text-indigo-400 border border-neutral-700 transition-colors"
-                        title="Reset scheduled activity progress"
+                        type="button"
+                        onClick={handleStopTimer}
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-control border border-line bg-canvas hover:bg-rail text-ink text-sm font-medium transition-colors duration-150"
                       >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                      </button>
-
-                      <button
-                        onClick={() => setDeleteBlockId(block.id)}
-                        className="p-1.5 rounded-lg bg-neutral-800 hover:bg-rose-500/20 text-neutral-400 hover:text-rose-400 border border-neutral-700 transition-colors"
-                        title="Delete scheduled activity"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Square className="w-3.5 h-3.5 text-rose-400" />
+                        <span>Stop and save</span>
                       </button>
                     </div>
                   </div>
-                );
-              })}
-            </div>
+                ) : currentBlock ? (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 text-xs text-ink-soft tnum">
+                        <span className="font-medium text-brand-400">Scheduled</span>
+                        <span>
+                          {currentBlock.startTime}–{currentBlock.endTime}
+                        </span>
+                        <span>{formatDuration(currentBlock.plannedDuration)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectRibbonBlock(currentBlock.id)}
+                        className="font-display text-base font-semibold text-ink hover:text-brand-400 transition-colors duration-150 truncate block text-left"
+                      >
+                        {currentBlock.title}
+                      </button>
+                      {currentBlock.actualDuration > 0 && (
+                        <p className="text-xs text-ink-soft tnum">
+                          {formatDurationSpaced(currentBlock.actualDuration)} tracked
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleStartBlockTimer(currentBlock)}
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-control bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium transition-colors duration-150"
+                      >
+                        <Play className="w-4 h-4" />
+                        <span>Start timer</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void updateScheduleBlock(currentBlock.id, {
+                            status: 'completed',
+                            actualDuration:
+                              currentBlock.actualDuration > 0
+                                ? currentBlock.actualDuration
+                                : currentBlock.plannedDuration,
+                          })
+                        }
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-control border border-line bg-canvas hover:bg-rail text-ink text-sm font-medium transition-colors duration-150"
+                      >
+                        <Check className="w-4 h-4 text-emerald-400" />
+                        <span>Mark done</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              {nextBlock && (
+                <p className="text-xs text-ink-soft tnum px-1">
+                  Next: <span className="text-ink font-medium">{nextBlock.title}</span>, {nextBlock.startTime}
+                </p>
+              )}
+            </section>
           )}
 
-          {/* Planned Tasks section on Dashboard */}
-          <div className="pt-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                <h3 className="text-base font-bold text-neutral-100">Tasks Due Today</h3>
-                <span className="text-xs px-2 py-0.5 rounded-md bg-neutral-800 text-neutral-400">
-                  {todayTasks.length}
-                </span>
+          {/* Catch up (only rendered when overdue tasks or slipped blocks exist) */}
+          {catchUpItems.length > 0 && (
+            <section aria-label="Catch up" className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-lg font-semibold text-ink flex items-center gap-2">
+                  <span>Catch up</span>
+                  <span className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-soft tnum">
+                    <span className="w-2 h-2 rounded-full bg-rose-400" aria-hidden="true" />
+                    {catchUpItems.length}
+                  </span>
+                </h2>
               </div>
+
+              <ul className="divide-y divide-line border-t border-b border-line">
+                <AnimatePresence initial={false}>
+                  {catchUpItems.map((item) => (
+                    <CatchUpRow
+                      key={`${item.kind}:${item.id}`}
+                      item={item}
+                      onMove={handleCatchUpMove}
+                      onDone={handleCatchUpDone}
+                      onDrop={handleCatchUpDrop}
+                    />
+                  ))}
+                </AnimatePresence>
+              </ul>
+            </section>
+          )}
+
+          {/* 5. Tasks due today */}
+          <section aria-label="Tasks due today" className="space-y-2">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-semibold text-ink">
+                Tasks due today
+              </h2>
               <button
+                type="button"
                 onClick={() => {
                   setQuickAddType('task');
                   setQuickAddOpen(true);
                 }}
-                className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 flex items-center gap-1"
+                className="min-h-[36px] px-2.5 rounded-control text-sm font-medium text-brand-400 hover:bg-rail transition-colors"
               >
-                <Plus className="w-3.5 h-3.5" /> Add Task
+                Add task
               </button>
             </div>
 
             {todayTasks.length === 0 ? (
-              <p className="text-xs text-neutral-500 italic p-3 rounded-xl bg-neutral-900/40 border border-neutral-850">
-                No tasks assigned specifically for today. Use the Tasks tab to view all or schedule new ones.
-              </p>
+              <div className="py-5 border-t border-line flex items-center justify-between gap-4">
+                <p className="text-sm text-ink-soft">Nothing due today.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickAddType('task');
+                    setQuickAddOpen(true);
+                  }}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-control border border-line bg-surface hover:bg-rail text-sm font-medium text-ink transition-colors"
+                >
+                  Add task
+                </button>
+              </div>
             ) : (
-              <div className="space-y-2">
-                {todayTasks.map((t) => {
-                  const done = t.status === 'completed';
-                  return (
-                    <div
-                      key={t.id}
-                      className="p-3 rounded-xl bg-neutral-900/70 border border-neutral-800 flex items-center justify-between gap-3 text-xs group"
+              <div>
+                <ul className="divide-y divide-line border-t border-b border-line">
+                  <AnimatePresence initial={false}>
+                    {openTodayTasks.map((task) => (
+                      <TodayTaskRow
+                        key={task.id}
+                        task={task}
+                        onToggle={handleToggleTask}
+                        onMove={handleOpenMoveTask}
+                      />
+                    ))}
+                  </AnimatePresence>
+                </ul>
+
+                {openTodayTasks.length === 0 && completedTodayTasks.length > 0 && (
+                  <p className="py-3 text-sm text-ink-soft">
+                    All tasks for today are done.
+                  </p>
+                )}
+
+                {completedTodayTasks.length > 0 && (
+                  <div className="mt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowCompletedTasks((v) => !v)}
+                      className="min-h-[36px] text-xs font-medium text-ink-soft hover:text-ink transition-colors tnum"
                     >
-                      <div className="flex items-center gap-3">
-                        <button
-                          onClick={() => toggleTaskStatus(t.id)}
-                          className={`w-4 h-4 rounded-md flex items-center justify-center border transition-colors ${
-                            done
-                              ? 'bg-emerald-500 border-emerald-500 text-white'
-                              : 'border-neutral-700 hover:border-neutral-500 text-transparent'
-                          }`}
-                        >
-                          <Check className="w-3 h-3" />
-                        </button>
-                        <span className={`font-medium ${done ? 'line-through text-neutral-500' : 'text-neutral-200'}`}>
-                          {t.title}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase ${
-                            t.priority === 'urgent'
-                              ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
-                              : t.priority === 'high'
-                              ? 'bg-amber-500/20 text-amber-400'
-                              : 'bg-neutral-800 text-neutral-400'
-                          }`}
-                        >
-                          {t.priority}
-                        </span>
+                      {showCompletedTasks
+                        ? `Hide finished (${completedTodayTasks.length})`
+                        : `Show finished (${completedTodayTasks.length})`}
+                    </button>
 
-                        <button
-                          onClick={() => resetTask(t.id)}
-                          className="p-1 rounded-md bg-neutral-800 hover:bg-neutral-750 text-neutral-400 hover:text-indigo-400 transition-colors"
-                          title="Reset task status"
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                        </button>
-
-                        <button
-                          onClick={() => setDeleteTaskId(t.id)}
-                          className="p-1 rounded-md bg-neutral-800 hover:bg-rose-500/20 text-neutral-400 hover:text-rose-400 transition-colors"
-                          title="Delete task"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+                    {showCompletedTasks && (
+                      <ul className="mt-1 divide-y divide-line border-t border-line">
+                        {completedTodayTasks.map((task) => (
+                          <TodayTaskRow
+                            key={task.id}
+                            task={task}
+                            onToggle={handleToggleTask}
+                            onMove={handleOpenMoveTask}
+                          />
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
               </div>
             )}
-          </div>
-        </div>
+          </section>
 
-        {/* Right Column (1 span): Habits & Active Goals */}
-        <div className="space-y-6">
-          {/* Today's Habits */}
-          <div className="space-y-3">
+          {/* 6. Habits today */}
+          <section aria-label="Habits today" className="space-y-2">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Repeat className="w-4 h-4 text-indigo-400" />
-                <h3 className="text-base font-bold text-neutral-100">Today's Habits</h3>
-              </div>
+              <h2 className="font-display text-lg font-semibold text-ink">
+                Habits today
+              </h2>
               <button
+                type="button"
                 onClick={() => onNavigate('habits')}
-                className="text-xs text-neutral-400 hover:text-neutral-200"
+                className="min-h-[36px] px-2.5 rounded-control text-sm font-medium text-ink-soft hover:text-ink hover:bg-rail transition-colors"
               >
-                All Habits →
+                All habits
               </button>
             </div>
 
             {todayHabits.length === 0 ? (
-              <div className="p-6 rounded-2xl bg-neutral-900/60 border border-neutral-800 text-center space-y-2">
-                <p className="text-xs text-neutral-400">No habits scheduled for today.</p>
+              <div className="py-5 border-t border-line flex items-center justify-between gap-4">
+                <p className="text-sm text-ink-soft">
+                  No habits yet. Start with one you can do daily.
+                </p>
                 <button
+                  type="button"
                   onClick={() => {
                     setQuickAddType('habit');
                     setQuickAddOpen(true);
                   }}
-                  className="px-3 py-1.5 rounded-xl bg-neutral-800 text-xs text-neutral-200 hover:bg-neutral-750"
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-control border border-line bg-surface hover:bg-rail text-sm font-medium text-ink transition-colors shrink-0"
                 >
-                  Create Habit
+                  Add habit
                 </button>
               </div>
             ) : (
-              <div className="space-y-2.5">
-                {todayHabits.map((habit) => {
-                  const occ = occMap.get(habit.id);
-                  const isDone = occ && occ.status === 'completed';
-                  const streak = habitStreakMap.get(habit.id)?.current || 0;
-
-                  return (
-                    <div
-                      key={habit.id}
-                      className={`p-3.5 rounded-xl border transition-all flex items-center justify-between gap-3 ${
-                        isDone
-                          ? 'bg-emerald-950/10 border-emerald-500/30'
-                          : 'bg-neutral-900/80 border-neutral-800'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <button
-                          onClick={() => {
-                            const nextStatus = isDone ? 'missed' : 'completed';
-                            recordHabitOccurrence(
-                              habit.id,
-                              selectedDate,
-                              nextStatus,
-                              isDone ? 0 : habit.targetQuantity,
-                              isDone ? 0 : habit.targetType === 'duration' ? habit.targetQuantity : 0
-                            );
-                          }}
-                          className={`w-6 h-6 rounded-lg flex items-center justify-center border transition-all ${
-                            isDone
-                              ? 'bg-emerald-500 border-emerald-500 text-white shadow-xs shadow-emerald-500/30'
-                              : 'border-neutral-700 hover:border-neutral-500 text-transparent'
-                          }`}
-                          aria-label={`Toggle habit ${habit.name}`}
-                        >
-                          <Check className="w-4 h-4" />
-                        </button>
-
-                        <div>
-                          <span
-                            className={`text-xs font-semibold block ${
-                              isDone ? 'line-through text-neutral-400' : 'text-neutral-200'
-                            }`}
-                          >
-                            {habit.name}
-                          </span>
-                          <span className="text-[10px] text-neutral-400">
-                            {habit.targetQuantity} {habit.unitOfMeasurement}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Streak badge */}
-                      <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-400 border border-amber-500/20 text-[11px] font-bold">
-                        <Flame className="w-3.5 h-3.5" />
-                        <span>{streak}d</span>
-                      </div>
-                    </div>
-                  );
-                })}
+              <div className="divide-y divide-line border-t border-b border-line">
+                {todayHabits.map((habit) => (
+                  <TodayHabitRow
+                    key={habit.id}
+                    habit={habit}
+                    occurrence={occMap.get(habit.id)}
+                    streak={habitStreakMap.get(habit.id) ?? 0}
+                    onActivate={handleActivateHabit}
+                  />
+                ))}
               </div>
             )}
-          </div>
+          </section>
+        </div>
 
-          {/* Active Goals Overview */}
-          <div className="space-y-3">
+        {/* 6. Quiet Side Column (320px on desktop) */}
+        <aside className="space-y-8 min-w-0">
+          {/* Goals this month */}
+          <section aria-label="Goals this month" className="space-y-3">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Target className="w-4 h-4 text-indigo-400" />
-                <h3 className="text-base font-bold text-neutral-100">Key Goals</h3>
-                {completedGoalsCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('goals')}
-                    className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors cursor-pointer"
-                    title="View completed goals"
-                  >
-                    {completedGoalsCount} completed
-                  </button>
-                )}
-              </div>
+              <h2 className="font-display text-lg font-semibold text-ink">
+                Goals this month
+              </h2>
               <button
+                type="button"
                 onClick={() => onNavigate('goals')}
-                className="text-xs text-neutral-400 hover:text-neutral-200"
+                className="min-h-[36px] text-sm font-medium text-ink-soft hover:text-ink transition-colors"
               >
-                Manage Goals →
+                All goals
               </button>
             </div>
 
-            {activeGoals.length === 0 ? (
-              <div className="p-6 rounded-2xl bg-neutral-900/60 border border-neutral-800 text-center">
-                <p className="text-xs text-neutral-400">No active goals set yet.</p>
+            {goalsForSideColumn.length === 0 ? (
+              <div className="py-4 border-t border-line space-y-2.5">
+                <p className="text-sm text-ink-soft">No active goals yet.</p>
                 <button
+                  type="button"
                   onClick={() => {
                     setQuickAddType('goal');
                     setQuickAddOpen(true);
                   }}
-                  className="mt-2 px-3 py-1.5 rounded-xl bg-neutral-800 text-xs text-neutral-200 hover:bg-neutral-750"
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-control border border-line bg-surface hover:bg-rail text-sm font-medium text-ink transition-colors"
                 >
-                  Set a Goal
+                  Add goal
                 </button>
               </div>
             ) : (
-              <div className="space-y-3">
-                {activeGoals.map((goal) => {
-                  const prog = goalProgressMap.get(goal.id) || {
-                    currentValue: goal.currentValue,
-                    percentage: Math.min(100, Math.round((goal.currentValue / (goal.targetValue || 1)) * 100)),
-                    remaining: Math.max(0, (goal.targetValue || 1) - goal.currentValue),
-                    isCompleted: false,
-                    paceStatus: 'not_started' as const,
-                  };
+              <div className="divide-y divide-line border-t border-line">
+                {goalsForSideColumn.map(({ goal, prog, pace }) => {
+                  const paceHint =
+                    pace.daysLeft < 0
+                      ? 'Deadline passed.'
+                      : pace.dailyNeeded !== null && pace.dailyNeeded > 0
+                      ? `Do about ${formatPaceAmount(pace.dailyNeeded, goal.unit)} a day to stay on pace.`
+                      : null;
 
                   return (
-                    <div
-                      key={goal.id}
-                      className="p-4 rounded-xl bg-neutral-900/80 border border-neutral-800 space-y-2.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <span className="text-xs font-semibold text-neutral-200 block">
-                            {goal.title}
-                          </span>
-                          <span className="text-[10px] text-neutral-400 uppercase tracking-wider">
-                            {goal.horizon} • {goal.category}
-                          </span>
-                        </div>
-                        <span className="text-xs font-bold text-indigo-400">{prog.percentage}%</span>
-                      </div>
-
-                      {/* Progress bar */}
-                      <div className="w-full bg-neutral-800 h-2 rounded-full overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all duration-300 ${
-                            prog.isCompleted ? 'bg-emerald-500' : 'bg-indigo-500'
-                          }`}
-                          style={{ width: `${prog.percentage}%` }}
-                        />
-                      </div>
-
-                      <div className="flex items-center justify-between text-[11px] text-neutral-400">
-                        <span className="font-mono text-neutral-300">
-                          {prog.currentValue} / {goal.targetValue} {goal.unit}
+                    <div key={goal.id} className="py-3.5 space-y-2">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('goals')}
+                          className="text-sm font-medium text-ink hover:text-brand-400 text-left truncate transition-colors"
+                        >
+                          {goal.title}
+                        </button>
+                        <span className="text-xs font-medium text-ink tnum shrink-0">
+                          {Math.round(prog.percentage)}%
                         </span>
-                        <span>Deadline: {goal.targetDate}</span>
                       </div>
+
+                      <Waterline
+                        percent={prog.percentage}
+                        expectedPercent={pace.expectedPercent}
+                        status={pace.status}
+                        label={goal.title}
+                      />
+
+                      <div className="flex items-center justify-between gap-2 text-xs text-ink-soft">
+                        <span>{PACE_COPY[pace.status]}</span>
+                        <span className="tnum">
+                          {prog.currentValue} of {goal.targetValue} {goal.unit}
+                        </span>
+                      </div>
+
+                      {paceHint && (
+                        <p className="text-xs text-ink-soft leading-relaxed">
+                          {paceHint}
+                        </p>
+                      )}
                     </div>
                   );
                 })}
               </div>
             )}
+          </section>
+
+          {/* What stands out (at most 2 items) */}
+          {standOutItems.length > 0 && (
+            <section aria-label="What stands out" className="space-y-2.5">
+              <h2 className="font-display text-lg font-semibold text-ink">
+                What stands out
+              </h2>
+              <ul className="divide-y divide-line border-t border-line">
+                {standOutItems.map((text) => (
+                  <li key={text} className="py-2.5 text-sm text-ink-soft leading-relaxed">
+                    {text}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {/* Quiet utility links */}
+          <div className="pt-2 border-t border-line flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+            {settings.showProductivityScore && (
+              <button
+                type="button"
+                onClick={() => setScoreModalOpen(true)}
+                className="min-h-[36px] text-ink-soft hover:text-ink underline-offset-4 hover:underline transition-colors"
+              >
+                How is today scored?
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigate('history')}
+              className="min-h-[36px] text-ink-soft hover:text-ink underline-offset-4 hover:underline transition-colors"
+            >
+              Review today
+            </button>
           </div>
-        </div>
+        </aside>
       </div>
 
-      {/* Score Transparency Modal */}
+      {/* Move sheet for Catch up & Today tasks/blocks */}
+      <RescheduleSheet
+        open={Boolean(moveSubject)}
+        title={
+          moveSubject?.kind === 'task'
+            ? moveSubject.task.title
+            : moveSubject?.kind === 'block'
+            ? moveSubject.block.title
+            : 'Move item'
+        }
+        subtitle={
+          moveSubject?.kind === 'task'
+            ? 'Choose a new due date'
+            : 'Choose a new day (placed in the first free slot)'
+        }
+        today={realToday}
+        targets={rescheduleTargets}
+        error={moveError}
+        onConfirm={handleConfirmMove}
+        onClose={() => {
+          setMoveSubject(null);
+          setMoveError(null);
+        }}
+      />
+
+      {/* Block edit sheet when clicking a block in the Day Ribbon */}
+      <TodayBlockSheet
+        block={editingBlock}
+        onClose={() => setEditingBlockId(null)}
+        onSave={updateScheduleBlock}
+        onStartTimer={handleStartBlockTimer}
+        onMove={handleOpenMoveBlock}
+        onReset={resetScheduleBlock}
+        onDelete={(id) => setDeleteBlockId(id)}
+      />
+
+      {/* Quantity / duration habit input sheet */}
+      <TodayHabitLogSheet
+        habit={habitLogTarget}
+        date={selectedDate}
+        occurrence={habitLogTarget ? occMap.get(habitLogTarget.id) : undefined}
+        onClose={() => setHabitLogTarget(null)}
+        onSave={recordHabitOccurrence}
+      />
+
+      {/* Score transparency modal */}
       <ScoreModal
         isOpen={scoreModalOpen}
         onClose={() => setScoreModalOpen(false)}
@@ -878,11 +1125,11 @@ export const DashboardView: React.FC<DashboardViewProps> = React.memo(({ onNavig
         isInsufficientData={scoreResult.isInsufficientData}
       />
 
-      {/* Delete Schedule Block Confirmation */}
+      {/* Delete schedule block confirmation */}
       <ConfirmModal
-        isOpen={!!deleteBlockId}
-        title="Delete Schedule Activity"
-        message="Are you sure you want to remove this scheduled activity from today's plan? If linked to a task, the task will be returned to your backlog."
+        isOpen={Boolean(deleteBlockId)}
+        title="Delete block"
+        message="Remove this scheduled block from today's plan? Linked tasks stay in your task list."
         confirmLabel="Delete"
         isDestructive
         onConfirm={async () => {
@@ -892,22 +1139,6 @@ export const DashboardView: React.FC<DashboardViewProps> = React.memo(({ onNavig
           }
         }}
         onCancel={() => setDeleteBlockId(null)}
-      />
-
-      {/* Delete Task Confirmation */}
-      <ConfirmModal
-        isOpen={!!deleteTaskId}
-        title="Delete Task"
-        message="Are you sure you want to delete this task? This action is permanent."
-        confirmLabel="Delete"
-        isDestructive
-        onConfirm={async () => {
-          if (deleteTaskId) {
-            await deleteTask(deleteTaskId);
-            setDeleteTaskId(null);
-          }
-        }}
-        onCancel={() => setDeleteTaskId(null)}
       />
     </div>
   );

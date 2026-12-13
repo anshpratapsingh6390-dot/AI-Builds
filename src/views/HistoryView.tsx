@@ -1,40 +1,45 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import {
-  BookOpen,
-  Calendar,
-  Save,
-  CheckCircle2,
-  Clock,
-  Sparkles,
-  ChevronLeft,
-  ChevronRight,
-  TrendingUp,
-  FileText,
-  AlertCircle,
-  Award,
-  RotateCcw,
-  Target,
-} from 'lucide-react';
+import React, { startTransition, useEffect, useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, Save } from 'lucide-react';
 import { useLifeOS } from '../context/LifeOSContext';
-import { GoalCompletionEvent } from '../types';
+import { useUndoToast } from '../context/UndoToastContext';
 import {
   addDays,
   formatDateIso,
   formatDuration,
   getEndOfWeek,
-  getMonthRange,
   getStartOfWeek,
   getTodayDateString,
-  getYearRange,
   parseDate,
 } from '../utils/dateUtils';
 import {
-  calculateHabitCompletionRate,
-  calculateTaskCompletionRate,
-  calculateCreditedWorkingTime,
-} from '../utils/rules';
+  buildMonthReport,
+  buildYearReport,
+  type DataBundle,
+} from '../design/analytics';
+import {
+  formatHoursOneDecimal,
+  formatMonthHeading,
+  formatMonthNameOnly,
+} from '../design/progressHelpers';
+import { bestWeekdayOf, buildDayPoint, formatShortDayHint } from '../design/uiHelpers';
+import { SegmentedTabs, type SegmentedItem } from '../design/SegmentedTabs';
 
-export const HistoryView: React.FC = () => {
+type ReviewTab = 'daily' | 'weekly' | 'monthly' | 'yearly';
+
+const REVIEW_TABS: readonly SegmentedItem<ReviewTab>[] = [
+  { id: 'daily', label: 'Daily' },
+  { id: 'weekly', label: 'Weekly' },
+  { id: 'monthly', label: 'Monthly' },
+  { id: 'yearly', label: 'Yearly' },
+] as const;
+
+function shiftMonthIso(monthIso: string, delta: number): string {
+  const [y, m] = monthIso.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export const HistoryView: React.FC = React.memo(() => {
   const {
     dailyReviews,
     weeklyReviews,
@@ -49,19 +54,25 @@ export const HistoryView: React.FC = () => {
     occurrences,
     scheduleBlocks,
     timeSessions,
-    goals,
     selectedDate,
     settings,
   } = useLifeOS();
+  const { showToast } = useUndoToast();
 
-  const [reviewType, setReviewType] = useState<'daily' | 'weekly' | 'monthly' | 'yearly'>('daily');
-  const [saveSuccess, setSaveSuccess] = useState(false);
+  const todayStr = getTodayDateString();
+  const [reviewType, setReviewType] = useState<ReviewTab>('daily');
+  const [cursorDate, setCursorDate] = useState(selectedDate || todayStr);
 
-  // Daily review fields
-  const [dailyDate, setDailyDate] = useState(selectedDate);
   useEffect(() => {
-    setDailyDate(selectedDate);
-  }, [selectedDate]);
+    setCursorDate(selectedDate || todayStr);
+  }, [selectedDate, todayStr]);
+
+  const startWeek = formatDateIso(getStartOfWeek(parseDate(cursorDate), settings.weekStartDay));
+  const endWeek = formatDateIso(getEndOfWeek(parseDate(cursorDate), settings.weekStartDay));
+  const currentMonthStr = cursorDate.slice(0, 7);
+  const currentYearStr = cursorDate.slice(0, 4);
+
+  // Daily fields
   const [whatWentWell, setWhatWentWell] = useState('');
   const [whatDidNotGoWell, setWhatDidNotGoWell] = useState('');
   const [delaysReason, setDelaysReason] = useState('');
@@ -69,552 +80,571 @@ export const HistoryView: React.FC = () => {
   const [tomorrowImprovement, setTomorrowImprovement] = useState('');
   const [topPriorityTomorrow, setTopPriorityTomorrow] = useState('');
 
-  // Weekly review fields
-  const startWeek = formatDateIso(getStartOfWeek(parseDate(dailyDate), settings.weekStartDay));
-  const endWeek = formatDateIso(getEndOfWeek(parseDate(dailyDate), settings.weekStartDay));
+  // Weekly fields
   const [weeklyAchievements, setWeeklyAchievements] = useState('');
   const [weeklyObstacles, setWeeklyObstacles] = useState('');
   const [weeklyLessons, setWeeklyLessons] = useState('');
   const [nextWeekPriorities, setNextWeekPriorities] = useState('');
 
-  // Monthly review fields
-  const currentMonthStr = dailyDate.slice(0, 7);
+  // Monthly fields
   const [monthlyAchievements, setMonthlyAchievements] = useState('');
   const [monthlyMissed, setMonthlyMissed] = useState('');
   const [monthlyPriorities, setNextMonthPriorities] = useState('');
 
-  // Populate form if existing review exists
+  // Yearly fields
+  const [annualGoalReview, setAnnualGoalReview] = useState('');
+  const [majorMilestones, setMajorMilestones] = useState('');
+  const [habitsLongTerm, setHabitsLongTerm] = useState('');
+  const [keyLessons, setKeyLessons] = useState('');
+  const [nextYearPriorities, setNextYearPriorities] = useState('');
+
+  // Populate existing review when switching date/period
   useEffect(() => {
     if (reviewType === 'daily') {
-      const existing = dailyReviews.find((r) => r.date === dailyDate);
-      if (existing) {
-        setWhatWentWell(existing.whatWentWell);
-        setWhatDidNotGoWell(existing.whatDidNotGoWell);
-        setDelaysReason(existing.delaysReason);
-        setWhatLearned(existing.whatLearned);
-        setTomorrowImprovement(existing.tomorrowImprovement);
-        setTopPriorityTomorrow(existing.topPriorityTomorrow);
-      } else {
-        setWhatWentWell('');
-        setWhatDidNotGoWell('');
-        setDelaysReason('');
-        setWhatLearned('');
-        setTomorrowImprovement('');
-        setTopPriorityTomorrow('');
-      }
+      const existing = dailyReviews.find((r) => r.date === cursorDate);
+      setWhatWentWell(existing?.whatWentWell ?? '');
+      setWhatDidNotGoWell(existing?.whatDidNotGoWell ?? '');
+      setDelaysReason(existing?.delaysReason ?? '');
+      setWhatLearned(existing?.whatLearned ?? '');
+      setTomorrowImprovement(existing?.tomorrowImprovement ?? '');
+      setTopPriorityTomorrow(existing?.topPriorityTomorrow ?? '');
     } else if (reviewType === 'weekly') {
       const existing = weeklyReviews.find((r) => r.weekStart === startWeek);
-      if (existing) {
-        setWeeklyAchievements(existing.achievements);
-        setWeeklyObstacles(existing.obstacles);
-        setWeeklyLessons(existing.lessons);
-        setNextWeekPriorities(existing.nextWeekPriorities);
-      } else {
-        setWeeklyAchievements('');
-        setWeeklyObstacles('');
-        setWeeklyLessons('');
-        setNextWeekPriorities('');
-      }
+      setWeeklyAchievements(existing?.achievements ?? '');
+      setWeeklyObstacles(existing?.obstacles ?? '');
+      setWeeklyLessons(existing?.lessons ?? '');
+      setNextWeekPriorities(existing?.nextWeekPriorities ?? '');
     } else if (reviewType === 'monthly') {
       const existing = monthlyReviews.find((r) => r.month === currentMonthStr);
-      if (existing) {
-        setMonthlyAchievements(existing.achievements);
-        setMonthlyMissed(existing.missedTargets);
-        setNextMonthPriorities(existing.nextMonthPriorities);
-      } else {
-        setMonthlyAchievements('');
-        setMonthlyMissed('');
-        setNextMonthPriorities('');
-      }
+      setMonthlyAchievements(existing?.achievements ?? '');
+      setMonthlyMissed(existing?.missedTargets ?? '');
+      setNextMonthPriorities(existing?.nextMonthPriorities ?? '');
+    } else {
+      const existing = yearlyReviews.find((r) => r.year === currentYearStr);
+      setAnnualGoalReview(existing?.annualGoalReview ?? '');
+      setMajorMilestones(existing?.majorMilestones ?? '');
+      setHabitsLongTerm(existing?.habitsLongTerm ?? '');
+      setKeyLessons(existing?.keyLessons ?? '');
+      setNextYearPriorities(existing?.nextYearPriorities ?? '');
     }
-  }, [reviewType, dailyDate, startWeek, currentMonthStr, dailyReviews, weeklyReviews, monthlyReviews]);
+  }, [
+    reviewType,
+    cursorDate,
+    startWeek,
+    currentMonthStr,
+    currentYearStr,
+    dailyReviews,
+    weeklyReviews,
+    monthlyReviews,
+    yearlyReviews,
+  ]);
 
-  // Live auto-calculated summary for current review period
-  const dayTasks = tasks.filter((t) => t.dueDate === dailyDate);
-  const dayTaskMetrics = calculateTaskCompletionRate(dayTasks);
-  const dayWorkingTime = useMemo(() => {
-    return calculateCreditedWorkingTime(dailyDate, scheduleBlocks, timeSessions, tasks);
-  }, [dailyDate, scheduleBlocks, timeSessions, tasks]);
-  const dayTrackedMin = dayWorkingTime.totalTrackedMinutes;
-  const dayHabitsRate = calculateHabitCompletionRate(habits, occurrences, dailyDate);
+  const dataset: DataBundle = useMemo(
+    () => ({ tasks, habits, occurrences, scheduleBlocks, timeSessions }),
+    [tasks, habits, occurrences, scheduleBlocks, timeSessions]
+  );
 
-  // Aggregate all Goal Completion History events across goals (including reopened historical runs)
-  const goalCompletionEvents = useMemo(() => {
-    const events: Array<
-      GoalCompletionEvent & {
-        goalCategory: string;
-        goalHorizon: string;
-        isCurrentlyCompleted: boolean;
-        percentageAtCompletion: number;
-      }
-    > = [];
-    goals.forEach((g) => {
-      const historyList = g.completionHistory || [];
-      if (historyList.length > 0) {
-        historyList.forEach((ev) => {
-          const target = Math.max(0.01, ev.targetAtCompletion || g.targetValue || 1);
-          events.push({
-            ...ev,
-            goalTitle: ev.goalTitle || g.title,
-            goalCategory: g.category,
-            goalHorizon: g.horizon,
-            isCurrentlyCompleted: g.status === 'completed',
-            percentageAtCompletion: Math.min(
-              100,
-              Math.round((ev.progressAtCompletion / target) * 10000) / 100
-            ),
-          });
-        });
-      } else if (g.status === 'completed') {
-        const target = Math.max(0.01, g.targetValue || 1);
-        const achieved = g.progressAtCompletion ?? g.currentValue ?? 0;
-        events.push({
-          id: `legacy-comp-${g.id}`,
-          goalId: g.id,
-          goalTitle: g.title,
-          completionType: g.completionType || (g.completedByAction ? 'manual' : 'automatic'),
-          completedAt: g.completedAt || g.updatedAt || g.createdAt,
-          progressAtCompletion: achieved,
-          targetAtCompletion: g.targetValue,
-          percentageAtCompletion: Math.min(100, Math.round((achieved / target) * 10000) / 100),
-          unit: g.unit,
-          goalCategory: g.category,
-          goalHorizon: g.horizon,
-          isCurrentlyCompleted: true,
-        });
+  // Read-only evidence facts paired with each review tab
+  const dailyEvidence = useMemo(() => {
+    if (reviewType !== 'daily') return null;
+    return buildDayPoint(cursorDate, dataset);
+  }, [reviewType, cursorDate, dataset]);
+
+  const weeklyEvidence = useMemo(() => {
+    if (reviewType !== 'weekly') return null;
+    const pts = Array.from({ length: 7 }, (_, i) =>
+      buildDayPoint(formatDateIso(addDays(parseDate(startWeek), i)), dataset)
+    );
+    const tasksDue = pts.reduce((s, p) => s + p.tasksDue, 0);
+    const tasksDone = pts.reduce((s, p) => s + p.tasksDone, 0);
+    const habitsScheduled = pts.reduce((s, p) => s + p.habitsScheduled, 0);
+    const habitsScore = pts.reduce((s, p) => s + p.habitsScore, 0);
+    const trackedMin = pts.reduce((s, p) => s + p.trackedMin, 0);
+    return {
+      tasksDue,
+      tasksDone,
+      habitRate: habitsScheduled > 0 ? Math.round((habitsScore / habitsScheduled) * 100) : null,
+      trackedMin,
+    };
+  }, [reviewType, startWeek, dataset]);
+
+  const monthlyEvidence = useMemo(() => {
+    if (reviewType !== 'monthly') return null;
+    return buildMonthReport(currentMonthStr, dataset, todayStr);
+  }, [reviewType, currentMonthStr, dataset, todayStr]);
+
+  const yearlyEvidence = useMemo(() => {
+    if (reviewType !== 'yearly') return null;
+    return buildYearReport(Number(currentYearStr), dataset, todayStr);
+  }, [reviewType, currentYearStr, dataset, todayStr]);
+
+  const stepPeriod = (dir: -1 | 1) => {
+    startTransition(() => {
+      if (reviewType === 'daily') {
+        setCursorDate(formatDateIso(addDays(parseDate(cursorDate), dir)));
+      } else if (reviewType === 'weekly') {
+        setCursorDate(formatDateIso(addDays(parseDate(cursorDate), dir * 7)));
+      } else if (reviewType === 'monthly') {
+        setCursorDate(`${shiftMonthIso(currentMonthStr, dir)}-01`);
+      } else {
+        setCursorDate(`${Number(currentYearStr) + dir}-01-01`);
       }
     });
-    return events.sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
-  }, [goals]);
-
-  const handleSaveDaily = async () => {
-    await saveDailyReview({
-      date: dailyDate,
-      whatWentWell,
-      whatDidNotGoWell,
-      delaysReason,
-      whatLearned,
-      tomorrowImprovement,
-      topPriorityTomorrow,
-    });
-    setSaveSuccess(true);
-    setTimeout(() => setSaveSuccess(false), 2000);
   };
 
-  const handleSaveWeekly = async () => {
-    await saveWeeklyReview({
-      weekStart: startWeek,
-      weekEnd: endWeek,
-      achievements: weeklyAchievements,
-      incompleteGoals: '',
-      habitReflections: '',
-      timeAnalysis: '',
-      obstacles: weeklyObstacles,
-      lessons: weeklyLessons,
-      nextWeekPriorities,
-    });
-    setSaveSuccess(true);
-    setTimeout(() => setSaveSuccess(false), 2000);
-  };
+  const periodHeading =
+    reviewType === 'daily'
+      ? formatShortDayHint(cursorDate)
+      : reviewType === 'weekly'
+      ? `${formatShortDayHint(startWeek)} – ${formatShortDayHint(endWeek)}`
+      : reviewType === 'monthly'
+      ? formatMonthHeading(currentMonthStr)
+      : currentYearStr;
 
-  const handleSaveMonthly = async () => {
-    await saveMonthlyReview({
-      month: currentMonthStr,
-      achievements: monthlyAchievements,
-      goalPercentages: '',
-      habitTrends: '',
-      timeAllocation: '',
-      missedTargets: monthlyMissed,
-      comparisons: '',
-      nextMonthPriorities: monthlyPriorities,
-    });
-    setSaveSuccess(true);
-    setTimeout(() => setSaveSuccess(false), 2000);
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (reviewType === 'daily') {
+      await saveDailyReview({
+        date: cursorDate,
+        whatWentWell,
+        whatDidNotGoWell,
+        delaysReason,
+        whatLearned,
+        tomorrowImprovement,
+        topPriorityTomorrow,
+      });
+      showToast(`Saved daily review for ${formatShortDayHint(cursorDate)}.`, { durationMs: 4000 });
+    } else if (reviewType === 'weekly') {
+      await saveWeeklyReview({
+        weekStart: startWeek,
+        weekEnd: endWeek,
+        achievements: weeklyAchievements,
+        incompleteGoals: '',
+        habitReflections: '',
+        timeAnalysis: '',
+        obstacles: weeklyObstacles,
+        lessons: weeklyLessons,
+        nextWeekPriorities,
+      });
+      showToast('Saved weekly review.', { durationMs: 4000 });
+    } else if (reviewType === 'monthly') {
+      await saveMonthlyReview({
+        month: currentMonthStr,
+        achievements: monthlyAchievements,
+        goalPercentages: '',
+        habitTrends: '',
+        timeAllocation: '',
+        missedTargets: monthlyMissed,
+        comparisons: '',
+        nextMonthPriorities: monthlyPriorities,
+      });
+      showToast(`Saved ${formatMonthHeading(currentMonthStr)} review.`, { durationMs: 4000 });
+    } else {
+      await saveYearlyReview({
+        year: currentYearStr,
+        annualGoalReview,
+        majorMilestones,
+        habitsLongTerm,
+        totalTrackedSummary: yearlyEvidence
+          ? formatHoursOneDecimal(yearlyEvidence.summary.trackedMin)
+          : '',
+        keyLessons,
+        nextYearPriorities,
+      });
+      showToast(`Saved ${currentYearStr} review.`, { durationMs: 4000 });
+    }
   };
 
   return (
-    <div className="space-y-6 pb-12 animate-in fade-in duration-200">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-400">
-            <BookOpen className="w-3.5 h-3.5" />
-            <span>Structured Retrospectives</span>
-          </div>
-          <h1 className="text-2xl font-extrabold text-neutral-100 mt-0.5">Reviews & Reflections</h1>
-          <p className="text-xs text-neutral-400">
-            Permanent journaling paired with automatic data summaries. Never lost, never overwritten.
+    <div className="max-w-4xl mx-auto space-y-6 pb-12">
+      {/* Header */}
+      <header className="space-y-4 border-b border-line pb-5">
+        <div className="space-y-1">
+          <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">
+            Reviews
+          </h1>
+          <p className="text-[15px] text-ink-soft">
+            Write down what worked and what slipped, right next to your actual numbers.
           </p>
         </div>
 
-        {/* Review Horizon Tabs */}
-        <div className="flex items-center bg-neutral-900 border border-neutral-800 rounded-xl p-1 text-xs">
-          {(['daily', 'weekly', 'monthly'] as const).map((type) => (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <SegmentedTabs
+            items={REVIEW_TABS}
+            value={reviewType}
+            onChange={(next) => startTransition(() => setReviewType(next))}
+            label="Review frequency"
+            idPrefix="reviews-tab"
+          />
+
+          <div className="flex items-center gap-2 shrink-0">
             <button
-              key={type}
-              onClick={() => setReviewType(type)}
-              className={`px-3 py-1.5 rounded-lg font-semibold capitalize transition-all ${
-                reviewType === type
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-neutral-400 hover:text-neutral-200'
-              }`}
+              type="button"
+              onClick={() => stepPeriod(-1)}
+              aria-label="Previous period"
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-control border border-line hover:bg-rail text-ink-soft hover:text-ink transition-colors"
             >
-              {type} Review
+              <ChevronLeft className="w-4 h-4" />
             </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Date Selector Row */}
-      <div className="flex items-center justify-between p-3.5 rounded-2xl bg-neutral-900/90 border border-neutral-800 text-xs">
-        <div className="flex items-center gap-2">
-          <Calendar className="w-4 h-4 text-indigo-400" />
-          <span className="font-semibold text-neutral-200">
-            {reviewType === 'daily'
-              ? `Daily Retrospective for: ${dailyDate}`
-              : reviewType === 'weekly'
-              ? `Weekly Review: ${startWeek} to ${endWeek}`
-              : `Monthly Review: ${currentMonthStr}`}
-          </span>
-        </div>
-
-        <input
-          type="date"
-          value={dailyDate}
-          onChange={(e) => setDailyDate(e.target.value)}
-          className="px-2.5 py-1 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-neutral-200"
-        />
-      </div>
-
-      {/* Auto-populated Period Stats Banner */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 rounded-2xl bg-neutral-950/60 border border-neutral-850">
-        <div>
-          <span className="text-[10px] uppercase font-semibold text-neutral-500">
-            Tasks Completed Today
-          </span>
-          <div className="text-base font-bold text-neutral-200 mt-0.5">
-            {dayTaskMetrics.totalPlanned > 0
-              ? `${dayTaskMetrics.completed} of ${dayTaskMetrics.totalPlanned} (${dayTaskMetrics.rate}%)`
-              : '0 tasks planned'}
+            <span className="min-w-[140px] text-center text-sm font-medium text-ink tnum">
+              {periodHeading}
+            </span>
+            <button
+              type="button"
+              onClick={() => stepPeriod(1)}
+              aria-label="Next period"
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-control border border-line hover:bg-rail text-ink-soft hover:text-ink transition-colors"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
           </div>
         </div>
+      </header>
 
-        <div>
-          <span className="text-[10px] uppercase font-semibold text-neutral-500">
-            Recorded Focus Hours
-          </span>
-          <div className="text-base font-bold text-sky-400 mt-0.5 font-mono">
-            {formatDuration(dayTrackedMin)}
-          </div>
-        </div>
-
-        <div>
-          <span className="text-[10px] uppercase font-semibold text-neutral-500">
-            Habit Consistency
-          </span>
-          <div className="text-base font-bold text-indigo-400 mt-0.5 font-mono">
-            {dayHabitsRate.scheduledCount > 0
-              ? `${dayHabitsRate.completedCount}/${dayHabitsRate.scheduledCount} (${dayHabitsRate.rate}%)`
-              : 'No scheduled habits'}
-          </div>
-        </div>
-      </div>
-
-      {/* Review Forms */}
-      {reviewType === 'daily' && (
-        <div className="p-6 rounded-2xl bg-neutral-900/90 border border-neutral-800 space-y-5">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {/* Read-only Evidence Strip (prefilled from analytics report) */}
+      <section aria-label="Period summary" className="grid grid-cols-2 sm:grid-cols-4 gap-4 border-b border-line pb-5">
+        {reviewType === 'daily' && dailyEvidence && (
+          <>
             <div>
-              <label className="block text-xs font-semibold text-neutral-200 mb-1">
-                1. What went well today?
-              </label>
+              <div className="text-xs text-ink-soft">Tasks done</div>
+              <div className="font-display text-xl font-semibold text-ink tnum mt-0.5">
+                {dailyEvidence.tasksDone}/{dailyEvidence.tasksDue}
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-ink-soft">Habits kept</div>
+              <div className="font-display text-xl font-semibold text-ink tnum mt-0.5">
+                {dailyEvidence.habitsScheduled > 0
+                  ? `${Math.round((dailyEvidence.habitsScore / dailyEvidence.habitsScheduled) * 100)}%`
+                  : '—'}
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-ink-soft">Time tracked</div>
+              <div className="font-display text-xl font-semibold text-ink tnum mt-0.5">
+                {formatDuration(dailyEvidence.trackedMin)}
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-ink-soft">Day level</div>
+              <div className="font-display text-xl font-semibold text-ink tnum mt-0.5">
+                {dailyEvidence.level !== null ? `${Math.round(dailyEvidence.level * 100)}%` : '—'}
+              </div>
+            </div>
+          </>
+        )}
+
+        {reviewType === 'weekly' && weeklyEvidence && (
+          <>
+            <div>
+              <div className="text-xs text-ink-soft">Tasks done</div>
+              <div className="font-display text-xl font-semibold text-ink tnum mt-0.5">
+                {weeklyEvidence.tasksDone}/{weeklyEvidence.tasksDue}
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-ink-soft">Habits kept</div>
+              <div className="font-display text-xl font-semibold text-ink tnum mt-0.5">
+                {weeklyEvidence.habitRate !== null ? `${weeklyEvidence.habitRate}%` : '—'}
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-ink-soft">Time tracked</div>
+              <div className="font-display text-xl font-semibold text-ink tnum mt-0.5">
+                {formatHoursOneDecimal(weeklyEvidence.trackedMin)}
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-ink-soft">Week</div>
+              <div className="text-sm font-medium text-ink tnum mt-1">{startWeek}</div>
+            </div>
+          </>
+        )}
+
+        {reviewType === 'monthly' && monthlyEvidence && (
+          <>
+            <div>
+              <div className="text-xs text-ink-soft">Tasks done</div>
+              <div className="font-display text-xl font-semibold text-ink tnum mt-0.5">
+                {monthlyEvidence.summary.taskRate !== null
+                  ? `${Math.round(monthlyEvidence.summary.taskRate * 100)}%`
+                  : '—'}
+              </div>
+              <div className="text-xs text-ink-soft tnum">
+                {monthlyEvidence.summary.tasksDone} of {monthlyEvidence.summary.tasksDue}
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-ink-soft">Habits kept</div>
+              <div className="font-display text-xl font-semibold text-ink tnum mt-0.5">
+                {monthlyEvidence.summary.habitRate !== null
+                  ? `${Math.round(monthlyEvidence.summary.habitRate * 100)}%`
+                  : '—'}
+              </div>
+              <div className="text-xs text-ink-soft tnum">
+                {monthlyEvidence.summary.habitsScheduled} scheduled
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-ink-soft">Time tracked</div>
+              <div className="font-display text-xl font-semibold text-ink tnum mt-0.5">
+                {formatHoursOneDecimal(monthlyEvidence.summary.trackedMin)}
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-ink-soft">Average day</div>
+              <div className="font-display text-xl font-semibold text-ink tnum mt-0.5">
+                {monthlyEvidence.summary.avgLevel !== null
+                  ? `${Math.round(monthlyEvidence.summary.avgLevel * 100)}%`
+                  : '—'}
+              </div>
+              {(() => {
+                const best = bestWeekdayOf(monthlyEvidence.weekdays);
+                return best ? (
+                  <div className="text-xs text-ink-soft">Best: {best.label}s</div>
+                ) : null;
+              })()}
+            </div>
+          </>
+        )}
+
+        {reviewType === 'yearly' && yearlyEvidence && (
+          <>
+            <div>
+              <div className="text-xs text-ink-soft">Tasks done</div>
+              <div className="font-display text-xl font-semibold text-ink tnum mt-0.5">
+                {yearlyEvidence.summary.tasksDone}
+              </div>
+              <div className="text-xs text-ink-soft tnum">
+                {yearlyEvidence.summary.taskRate !== null
+                  ? `${Math.round(yearlyEvidence.summary.taskRate * 100)}%`
+                  : '—'}
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-ink-soft">Habits kept</div>
+              <div className="font-display text-xl font-semibold text-ink tnum mt-0.5">
+                {yearlyEvidence.summary.habitRate !== null
+                  ? `${Math.round(yearlyEvidence.summary.habitRate * 100)}%`
+                  : '—'}
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-ink-soft">Time tracked</div>
+              <div className="font-display text-xl font-semibold text-ink tnum mt-0.5">
+                {formatHoursOneDecimal(yearlyEvidence.summary.trackedMin)}
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-ink-soft">Strongest month</div>
+              <div className="font-display text-xl font-semibold text-ink mt-0.5">
+                {yearlyEvidence.bestMonth
+                  ? formatMonthNameOnly(yearlyEvidence.bestMonth.month)
+                  : '—'}
+              </div>
+            </div>
+          </>
+        )}
+      </section>
+
+      {/* Review Form */}
+      <form onSubmit={(e) => void handleSave(e)} className="space-y-5">
+        {reviewType === 'daily' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">What went well</span>
               <textarea
                 rows={3}
-                placeholder="Wins, breakthroughs, completed milestones, flow states..."
                 value={whatWentWell}
                 onChange={(e) => setWhatWentWell(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500"
+                placeholder="Completed deep work before noon..."
+                className="w-full px-3.5 py-2.5 rounded-control bg-canvas border border-line text-sm text-ink"
               />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-neutral-200 mb-1">
-                2. What did not go as planned?
-              </label>
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">What did not go well</span>
               <textarea
                 rows={3}
-                placeholder="Distractions, unfinished items, fatigue..."
                 value={whatDidNotGoWell}
                 onChange={(e) => setWhatDidNotGoWell(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500"
+                placeholder="Afternoon ran long..."
+                className="w-full px-3.5 py-2.5 rounded-control bg-canvas border border-line text-sm text-ink"
               />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-neutral-200 mb-1">
-                3. What caused friction or delays?
-              </label>
-              <textarea
-                rows={3}
-                placeholder="Underestimated task size, context switching, meetings..."
-                value={delaysReason}
-                onChange={(e) => setDelaysReason(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-neutral-200 mb-1">
-                4. What did I learn today?
-              </label>
-              <textarea
-                rows={3}
-                placeholder="Technical discoveries, algorithmic patterns, personal insights..."
-                value={whatLearned}
-                onChange={(e) => setWhatLearned(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-neutral-200 mb-1">
-                5. What should I improve tomorrow?
-              </label>
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">Why things slipped</span>
               <textarea
                 rows={2}
-                placeholder="Adjust time blocks, start 30 min earlier, eliminate phone tab..."
-                value={tomorrowImprovement}
-                onChange={(e) => setTomorrowImprovement(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500"
+                value={delaysReason}
+                onChange={(e) => setDelaysReason(e.target.value)}
+                placeholder="Unplanned interruption..."
+                className="w-full px-3.5 py-2.5 rounded-control bg-canvas border border-line text-sm text-ink"
               />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-neutral-200 mb-1">
-                6. Top #1 Priority for Tomorrow
-              </label>
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">What you learned</span>
+              <textarea
+                rows={2}
+                value={whatLearned}
+                onChange={(e) => setWhatLearned(e.target.value)}
+                placeholder="Leave a 30-minute buffer..."
+                className="w-full px-3.5 py-2.5 rounded-control bg-canvas border border-line text-sm text-ink"
+              />
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">One improvement for tomorrow</span>
               <input
                 type="text"
-                placeholder="The single task that must get finished tomorrow..."
+                value={tomorrowImprovement}
+                onChange={(e) => setTomorrowImprovement(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-control bg-canvas border border-line text-sm text-ink"
+              />
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">Top priority tomorrow</span>
+              <input
+                type="text"
                 value={topPriorityTomorrow}
                 onChange={(e) => setTopPriorityTomorrow(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500"
+                className="w-full px-3.5 py-2 rounded-control bg-canvas border border-line text-sm text-ink"
               />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-end gap-3 pt-2">
-            <button
-              onClick={handleSaveDaily}
-              className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs flex items-center gap-2 shadow-sm shadow-indigo-950"
-            >
-              {saveSuccess ? (
-                <>
-                  <CheckCircle2 className="w-4 h-4" /> Saved!
-                </>
-              ) : (
-                <>
-                  <Save className="w-4 h-4" /> Save Daily Review
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {reviewType === 'weekly' && (
-        <div className="p-6 rounded-2xl bg-neutral-900/90 border border-neutral-800 space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-neutral-200 mb-1">
-              Key Achievements & Goal Progress
             </label>
-            <textarea
-              rows={3}
-              placeholder="Weekly goal milestones reached, hours logged..."
-              value={weeklyAchievements}
-              onChange={(e) => setWeeklyAchievements(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-neutral-200 mb-1">
-              Obstacles & Friction Points
-            </label>
-            <textarea
-              rows={3}
-              placeholder="What impeded consistency or schedule adherence?"
-              value={weeklyObstacles}
-              onChange={(e) => setWeeklyObstacles(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-neutral-200 mb-1">
-              Top Next Week Priorities
-            </label>
-            <textarea
-              rows={3}
-              placeholder="Key targets for next week..."
-              value={nextWeekPriorities}
-              onChange={(e) => setNextWeekPriorities(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
-            />
-          </div>
-
-          <div className="flex items-center justify-end gap-3 pt-2">
-            <button
-              onClick={handleSaveWeekly}
-              className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs flex items-center gap-2 shadow-sm shadow-indigo-950"
-            >
-              {saveSuccess ? (
-                <>
-                  <CheckCircle2 className="w-4 h-4" /> Saved!
-                </>
-              ) : (
-                <>
-                  <Save className="w-4 h-4" /> Save Weekly Review
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {reviewType === 'monthly' && (
-        <div className="p-6 rounded-2xl bg-neutral-900/90 border border-neutral-800 space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-neutral-200 mb-1">
-              Monthly Achievements & Milestone Completion
-            </label>
-            <textarea
-              rows={3}
-              placeholder="Major goals achieved this month..."
-              value={monthlyAchievements}
-              onChange={(e) => setMonthlyAchievements(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-neutral-200 mb-1">
-              Missed Targets & Root Causes
-            </label>
-            <textarea
-              rows={3}
-              placeholder="Why did specific targets fall short?"
-              value={monthlyMissed}
-              onChange={(e) => setMonthlyMissed(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-neutral-200 mb-1">
-              Next Month's Strategic Priorities
-            </label>
-            <textarea
-              rows={3}
-              placeholder="Areas of focus for the upcoming month..."
-              value={monthlyPriorities}
-              onChange={(e) => setNextMonthPriorities(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
-            />
-          </div>
-
-          <div className="flex items-center justify-end gap-3 pt-2">
-            <button
-              onClick={handleSaveMonthly}
-              className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs flex items-center gap-2 shadow-sm shadow-indigo-950"
-            >
-              {saveSuccess ? (
-                <>
-                  <CheckCircle2 className="w-4 h-4" /> Saved!
-                </>
-              ) : (
-                <>
-                  <Save className="w-4 h-4" /> Save Monthly Review
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Goal Completion History & Milestones */}
-      <div className="p-6 rounded-2xl bg-neutral-900/90 border border-neutral-800 space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Award className="w-4 h-4 text-emerald-400" />
-            <div>
-              <h3 className="text-sm font-bold text-neutral-100">Goal Completion History</h3>
-              <p className="text-xs text-neutral-400">
-                Permanent record of automatic and manual goal completions, including reopened goals.
-              </p>
-            </div>
-          </div>
-          <span className="text-xs font-mono px-2.5 py-1 rounded-lg bg-neutral-950 border border-neutral-800 text-neutral-300">
-            {goalCompletionEvents.length} {goalCompletionEvents.length === 1 ? 'record' : 'records'}
-          </span>
-        </div>
-
-        {goalCompletionEvents.length === 0 ? (
-          <div className="p-6 rounded-xl bg-neutral-950/60 border border-neutral-850 text-center space-y-1">
-            <Target className="w-6 h-6 text-neutral-600 mx-auto" />
-            <p className="text-xs font-semibold text-neutral-300">No goal completions recorded yet</p>
-            <p className="text-[11px] text-neutral-500">
-              Complete a goal manually or reach 100% of its target to log a permanent achievement record here.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {goalCompletionEvents.map((ev) => (
-              <div
-                key={ev.id}
-                className="p-3.5 rounded-xl bg-neutral-950/80 border border-neutral-850 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-bold text-neutral-100">{ev.goalTitle}</span>
-                    <span
-                      className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border ${
-                        ev.completionType === 'manual'
-                          ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
-                          : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                      }`}
-                    >
-                      {ev.completionType === 'manual' ? 'Manually Completed' : 'Automatically Completed'}
-                    </span>
-                    {ev.reopenedAt && (
-                      <span className="inline-flex items-center gap-1 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                        <RotateCcw className="w-2.5 h-2.5" />
-                        Reopened {new Date(ev.reopenedAt).toLocaleDateString()}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[11px] text-neutral-400 font-mono">
-                    {ev.goalCategory} • {ev.goalHorizon} • Completed {new Date(ev.completedAt).toLocaleString()}
-                  </div>
-                </div>
-
-                <div className="sm:text-right font-mono shrink-0">
-                  <div className="font-bold text-emerald-400">
-                    {ev.progressAtCompletion} / {ev.targetAtCompletion} {ev.unit}
-                  </div>
-                  <div className="text-[10px] text-neutral-400">
-                    {ev.percentageAtCompletion}% achieved at completion
-                  </div>
-                </div>
-              </div>
-            ))}
           </div>
         )}
-      </div>
+
+        {reviewType === 'weekly' && (
+          <div className="space-y-4">
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">Key achievements</span>
+              <textarea
+                rows={3}
+                value={weeklyAchievements}
+                onChange={(e) => setWeeklyAchievements(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-control bg-canvas border border-line text-sm text-ink"
+              />
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">Obstacles</span>
+              <textarea
+                rows={3}
+                value={weeklyObstacles}
+                onChange={(e) => setWeeklyObstacles(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-control bg-canvas border border-line text-sm text-ink"
+              />
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">Lessons</span>
+              <textarea
+                rows={2}
+                value={weeklyLessons}
+                onChange={(e) => setWeeklyLessons(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-control bg-canvas border border-line text-sm text-ink"
+              />
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">Priorities for next week</span>
+              <textarea
+                rows={2}
+                value={nextWeekPriorities}
+                onChange={(e) => setNextWeekPriorities(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-control bg-canvas border border-line text-sm text-ink"
+              />
+            </label>
+          </div>
+        )}
+
+        {reviewType === 'monthly' && (
+          <div className="space-y-4">
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">Wins this month</span>
+              <textarea
+                rows={3}
+                value={monthlyAchievements}
+                onChange={(e) => setMonthlyAchievements(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-control bg-canvas border border-line text-sm text-ink"
+              />
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">Missed targets and why</span>
+              <textarea
+                rows={3}
+                value={monthlyMissed}
+                onChange={(e) => setMonthlyMissed(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-control bg-canvas border border-line text-sm text-ink"
+              />
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">Focus for next month</span>
+              <textarea
+                rows={3}
+                value={monthlyPriorities}
+                onChange={(e) => setNextMonthPriorities(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-control bg-canvas border border-line text-sm text-ink"
+              />
+            </label>
+          </div>
+        )}
+
+        {reviewType === 'yearly' && (
+          <div className="space-y-4">
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">Goal review</span>
+              <textarea
+                rows={3}
+                value={annualGoalReview}
+                onChange={(e) => setAnnualGoalReview(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-control bg-canvas border border-line text-sm text-ink"
+              />
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">Major milestones</span>
+              <textarea
+                rows={3}
+                value={majorMilestones}
+                onChange={(e) => setMajorMilestones(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-control bg-canvas border border-line text-sm text-ink"
+              />
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">Long-term habits</span>
+              <textarea
+                rows={2}
+                value={habitsLongTerm}
+                onChange={(e) => setHabitsLongTerm(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-control bg-canvas border border-line text-sm text-ink"
+              />
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">Key lessons</span>
+              <textarea
+                rows={2}
+                value={keyLessons}
+                onChange={(e) => setKeyLessons(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-control bg-canvas border border-line text-sm text-ink"
+              />
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium text-ink">Priorities for next year</span>
+              <textarea
+                rows={2}
+                value={nextYearPriorities}
+                onChange={(e) => setNextYearPriorities(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-control bg-canvas border border-line text-sm text-ink"
+              />
+            </label>
+          </div>
+        )}
+
+        <div className="flex items-center justify-end pt-2">
+          <button
+            type="submit"
+            className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2 rounded-control bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium transition-colors"
+          >
+            <Save className="w-4 h-4" />
+            <span>Save review</span>
+          </button>
+        </div>
+      </form>
     </div>
   );
-};
+});

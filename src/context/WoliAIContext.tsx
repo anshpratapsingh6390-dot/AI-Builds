@@ -47,12 +47,12 @@ function createWelcomeMessage(): AIAssistantMessage {
     id: 'msg-welcome',
     role: 'assistant',
     content:
-      `Hi! I'm **WOLI AI**, powered by **Gemini 4** and connected live to your entire WOLI OS workspace.\n\n` +
-      `Ask me anything or let me act directly on your workspace in **English, Hindi, or Hinglish**:\n` +
-      `- **Plan & optimize your day** around existing blocks, tasks, and deadlines\n` +
-      `- **Create & auto-sync goals** with your Daily Planner task names\n` +
-      `- **Manage tasks, habits, focus timer, and daily reviews** in one multi-step command\n` +
-      `- **Analyze productivity** across today or the last 7 days with real metrics`,
+      `Hi, I'm your WOLI OS Assistant, connected to your local schedule, tasks, habits, and goals.\n\n` +
+      `Ask me in **English, Hindi, or Hinglish** to:\n` +
+      `- **Plan your day** around existing blocks, tasks, and deadlines\n` +
+      `- **Create or link goals** to your daily blocks\n` +
+      `- **Add or move tasks, log habits, or run your timer**\n` +
+      `- **Check your progress** for today or the past week`,
     timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
   };
 }
@@ -69,7 +69,13 @@ export const WoliAIProvider: React.FC<{
       const saved = localStorage.getItem(CHAT_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((m: AIAssistantMessage) =>
+            m && m.id === 'msg-welcome' && typeof m.content === 'string' && m.content.includes('Gemini 4')
+              ? createWelcomeMessage()
+              : m
+          );
+        }
       }
     } catch {
       // ignore corrupted storage

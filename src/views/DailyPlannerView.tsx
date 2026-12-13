@@ -1,28 +1,40 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { startTransition, useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   CalendarDays,
   Plus,
-  Clock,
   Play,
   Check,
   AlertTriangle,
+  ChevronLeft,
   ChevronRight,
-  ListFilter,
   Layers,
   Edit2,
   Trash2,
   RotateCcw,
-  AlertCircle,
-  HelpCircle,
-  ArrowRight,
   Sun,
   Moon,
   Compass,
   Target,
+  MoreHorizontal,
+  ArrowRight,
   X,
 } from 'lucide-react';
 import { useLifeOS } from '../context/LifeOSContext';
+import { useUndoToast } from '../context/UndoToastContext';
 import { ScheduleBlock, Priority } from '../types';
+import { DayRibbon } from '../design/DayRibbon';
+import type { RibbonBlock } from '../design/DayRibbon';
+import { RescheduleSheet } from '../design/RescheduleSheet';
+import {
+  planCarryOver,
+  type RescheduleReason,
+} from '../design/reschedule';
+import {
+  formatShortDayHint,
+  toRescheduleTargets,
+  type CarryOverPreview,
+} from '../design/uiHelpers';
+import { CarryOverSheet } from '../components/planner/CarryOverSheet';
 import {
   addDays,
   calculateScheduleDuration,
@@ -55,16 +67,20 @@ export const DailyPlannerView: React.FC = React.memo(() => {
     goals,
     categories,
     selectedDate,
+    setSelectedDate,
     addScheduleBlock,
     updateScheduleBlock,
     deleteScheduleBlock,
     resetScheduleBlock,
     clearScheduleBlocksForDate,
     resetScheduleBlocksForDate,
+    rescheduleBlock,
+    carryOverBlocks,
     startTimer,
     settings,
     updateSettings,
   } = useLifeOS();
+  const { showToast } = useUndoToast();
 
   const [viewMode, setViewMode] = useState<'timeline' | 'agenda'>('timeline');
   const [is12h, setIs12h] = useState(settings.timeFormat === '12h');
@@ -76,6 +92,16 @@ export const DailyPlannerView: React.FC = React.memo(() => {
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [isClearDayModalOpen, setIsClearDayModalOpen] = useState(false);
   const [isResetDayModalOpen, setIsResetDayModalOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+
+  // Move to another day sheet state
+  const [movingBlock, setMovingBlock] = useState<ScheduleBlock | null>(null);
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const moveTriggerRef = useRef<HTMLElement | null>(null);
+
+  // Yesterday carry-over sheet state
+  const [carryOverOpen, setCarryOverOpen] = useState(false);
+  const [carryOverSubmitting, setCarryOverSubmitting] = useState(false);
 
   // Form states
   const [title, setTitle] = useState('');
@@ -144,16 +170,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
     }
   };
 
-  // Auto-scroll to current hour when viewing today on initial mount / date change
-  useEffect(() => {
-    if (selectedDate === getTodayDateString() && viewMode === 'timeline') {
-      const currentHour = new Date().getHours();
-      const timer = setTimeout(() => {
-        scrollToHour(currentHour);
-      }, 200);
-      return () => clearTimeout(timer);
-    }
-  }, [selectedDate, viewMode]);
+  // Keep page at top on open so the header and DayRibbon stay visible; user can use Jump to Current Time.
 
   const applyPlannerTimeChange = (newStart: string, newEnd: string) => {
     setStartTime(newStart);
@@ -290,154 +307,351 @@ export const DailyPlannerView: React.FC = React.memo(() => {
   const totalActualMinutes = workingTimeMetrics.totalTrackedMinutes;
   const varianceMinutes = workingTimeMetrics.varianceMinutes;
 
+  const todayStr = getTodayDateString();
+  const yesterdayStr = useMemo(() => formatDateIso(addDays(parseDate(todayStr), -1)), [todayStr]);
+
+  const categoryColorMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of categories) map.set(c.name, c.color);
+    return map;
+  }, [categories]);
+
+  const getBlockSurfaceStyle = useCallback(
+    (block: ScheduleBlock): React.CSSProperties => {
+      const catColor = categoryColorMap.get(block.category);
+      if (!catColor) return {};
+      if (block.status === 'completed') {
+        return { backgroundColor: `color-mix(in srgb, ${catColor} 16%, var(--color-panel))` };
+      }
+      if (block.status === 'skipped') {
+        return { backgroundColor: `color-mix(in srgb, ${catColor} 5%, var(--color-canvas))` };
+      }
+      return { backgroundColor: `color-mix(in srgb, ${catColor} 10%, var(--color-panel))` };
+    },
+    [categoryColorMap]
+  );
+
+  const getBlockStatusClass = (status: ScheduleBlock['status']) => {
+    if (status === 'completed') return 'border-emerald-500/45 border-solid';
+    if (status === 'skipped') return 'border-line border-dashed opacity-75';
+    if (status === 'in_progress') return 'border-brand-400 border-solid';
+    return 'border-line border-solid hover:border-brand-400/60';
+  };
+
+  const ribbonBlocks: RibbonBlock[] = useMemo(
+    () =>
+      dayBlocks.map((b) => ({
+        id: b.id,
+        title: b.title,
+        startTime: b.startTime,
+        endTime: b.endTime,
+        status: b.status,
+      })),
+    [dayBlocks]
+  );
+
+  const nowMinutes = useMemo(() => {
+    if (selectedDate !== todayStr) return null;
+    const d = new Date();
+    return d.getHours() * 60 + d.getMinutes();
+  }, [selectedDate, todayStr]);
+
+  // Yesterday's slipped blocks (only shown when viewing today)
+  const yesterdaySlippedBlocks = useMemo(() => {
+    if (selectedDate !== todayStr) return [];
+    return scheduleBlocks.filter(
+      (b) =>
+        b.date === yesterdayStr &&
+        b.status !== 'completed' &&
+        b.status !== 'cancelled' &&
+        b.status !== 'skipped'
+    );
+  }, [selectedDate, todayStr, yesterdayStr, scheduleBlocks]);
+
+  const carryOverPreview: CarryOverPreview | null = useMemo(() => {
+    if (!carryOverOpen || yesterdaySlippedBlocks.length === 0) return null;
+    const raw = planCarryOver({
+      blocksToMove: yesterdaySlippedBlocks,
+      allBlocks: scheduleBlocks,
+      toDate: todayStr,
+      dayStartHour: settings.dayStartHour ?? 6,
+      dayEndHour: settings.dayEndHour ?? 23,
+      reason: 'no_time',
+      nowIso: new Date().toISOString(),
+    });
+    const byId = new Map(yesterdaySlippedBlocks.map((b) => [b.id, b]));
+    return {
+      moved: raw.moved
+        .map((m) => {
+          const block = byId.get(m.blockId);
+          return block ? { block, startTime: m.startTime, endTime: m.endTime, patch: m.patch } : null;
+        })
+        .filter((x): x is CarryOverPreview['moved'][number] => x !== null),
+      unplaced: raw.unplaced
+        .map((u) => {
+          const block = byId.get(u.blockId);
+          return block ? { block, error: u.error } : null;
+        })
+        .filter((x): x is CarryOverPreview['unplaced'][number] => x !== null),
+    };
+  }, [carryOverOpen, yesterdaySlippedBlocks, todayStr, scheduleBlocks, settings.dayStartHour, settings.dayEndHour]);
+
+  const moveTargets = useMemo(() => {
+    const includeToday = Boolean(movingBlock && movingBlock.date < todayStr);
+    return toRescheduleTargets(todayStr, settings.weekStartDay, includeToday);
+  }, [todayStr, settings.weekStartDay, movingBlock]);
+
+  const handleOpenMoveBlock = useCallback((block: ScheduleBlock, triggerEl: HTMLElement | null) => {
+    moveTriggerRef.current = triggerEl;
+    setMoveError(null);
+    setMovingBlock(block);
+  }, []);
+
+  const handleCloseMoveBlock = useCallback(() => {
+    setMovingBlock(null);
+    setMoveError(null);
+    const el = moveTriggerRef.current;
+    if (el && el.isConnected) {
+      window.setTimeout(() => el.focus(), 0);
+    }
+  }, []);
+
+  const handleConfirmMoveBlock = useCallback(
+    async ({ date, reason }: { date: string; reason?: RescheduleReason }) => {
+      if (!movingBlock) return;
+      setMoveError(null);
+      const res = await rescheduleBlock(movingBlock.id, date, { reason });
+      if (!res.ok) {
+        setMoveError(res.error);
+        return;
+      }
+      handleCloseMoveBlock();
+      showToast(`Moved to ${formatShortDayHint(date)}.`, { undoSnapshot: res.snapshot });
+    },
+    [movingBlock, rescheduleBlock, handleCloseMoveBlock, showToast]
+  );
+
+  const handleConfirmCarryOver = useCallback(async () => {
+    if (yesterdaySlippedBlocks.length === 0) return;
+    setCarryOverSubmitting(true);
+    const res = await carryOverBlocks(
+      yesterdaySlippedBlocks.map((b) => b.id),
+      todayStr,
+      'no_time'
+    );
+    setCarryOverSubmitting(false);
+    setCarryOverOpen(false);
+    if (res.ok) {
+      showToast(
+        res.movedCount === 1
+          ? `Moved 1 block to ${formatShortDayHint(todayStr)}.`
+          : `Moved ${res.movedCount} blocks to ${formatShortDayHint(todayStr)}.`,
+        { undoSnapshot: res.snapshot }
+      );
+    } else {
+      showToast(res.error);
+    }
+  }, [yesterdaySlippedBlocks, carryOverBlocks, todayStr, showToast]);
+
+  const handleStepDay = useCallback(
+    (delta: number) => {
+      setSelectedDate(formatDateIso(addDays(parseDate(selectedDate), delta)));
+    },
+    [selectedDate, setSelectedDate]
+  );
+
+  const dayHeading = useMemo(() => {
+    const d = parseDate(selectedDate);
+    return d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  }, [selectedDate]);
+
   return (
-    <div className="space-y-6 pb-12 animate-in fade-in duration-200">
+    <div className="space-y-6 pb-12">
       {/* Header & Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-400">
-            <CalendarDays className="w-3.5 h-3.5" />
-            <span>Time-Blocking Schedule</span>
-          </div>
-          <h1 className="text-2xl font-extrabold text-neutral-100 mt-0.5">Daily Planner</h1>
-          <p className="text-xs text-neutral-400">
-            Plan deep work, avoid schedule overlaps, and measure planned vs actual execution time.
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="font-display text-[28px] sm:text-[34px] font-semibold tracking-tight text-ink leading-tight">
+            {dayHeading}
+          </h1>
+          <p className="text-[15px] text-ink-soft tnum">
+            {totalPlannedMinutes > 0
+              ? `${formatDuration(totalPlannedMinutes)} planned · ${formatDuration(totalActualMinutes)} tracked (${varianceMinutes >= 0 ? '+' : ''}${formatDuration(varianceMinutes)})`
+              : 'Nothing scheduled yet for this day.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Day action buttons when blocks exist */}
-          {dayBlocks.length > 0 && (
-            <>
-              <button
-                onClick={() => setIsResetDayModalOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neutral-900 border border-neutral-800 hover:bg-neutral-850 text-neutral-300 text-xs font-medium transition-colors"
-                title="Reset all planned activities for this date back to scheduled"
-              >
-                <RotateCcw className="w-3.5 h-3.5 text-indigo-400" />
-                <span className="hidden sm:inline">Reset Day Progress</span>
-              </button>
-
-              <button
-                onClick={() => setIsClearDayModalOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/10 border border-rose-500/20 hover:bg-rose-500/20 text-rose-400 text-xs font-semibold transition-colors"
-                title="Delete all planned activities for this date"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Clear Day</span>
-              </button>
-            </>
-          )}
+          {/* Date navigator */}
+          <div className="inline-flex items-center gap-1 rounded-control border border-line bg-panel p-1">
+            <button
+              type="button"
+              onClick={() => handleStepDay(-1)}
+              aria-label="Previous day"
+              className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-chip text-ink-soft hover:text-ink hover:bg-rail transition-colors"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedDate(todayStr)}
+              className="min-h-[34px] px-2.5 text-xs font-medium text-ink hover:bg-rail rounded-chip transition-colors"
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              onClick={() => handleStepDay(1)}
+              aria-label="Next day"
+              className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-chip text-ink-soft hover:text-ink hover:bg-rail transition-colors"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
 
           {/* View toggle */}
-          <div className="flex items-center bg-neutral-900 border border-neutral-800 rounded-xl p-1 text-xs">
+          <div className="inline-flex items-center bg-panel border border-line rounded-control p-1 text-xs">
             <button
-              onClick={() => setViewMode('timeline')}
-              className={`px-3 py-1 rounded-lg font-medium transition-all ${
+              type="button"
+              onClick={() => startTransition(() => setViewMode('timeline'))}
+              className={`px-3 py-1.5 rounded-chip font-medium transition-colors ${
                 viewMode === 'timeline'
-                  ? 'bg-indigo-600 text-white font-semibold'
-                  : 'text-neutral-400 hover:text-white'
+                  ? 'bg-brand-600 text-white'
+                  : 'text-ink-soft hover:text-ink'
               }`}
             >
               Timeline
             </button>
             <button
-              onClick={() => setViewMode('agenda')}
-              className={`px-3 py-1 rounded-lg font-medium transition-all ${
+              type="button"
+              onClick={() => startTransition(() => setViewMode('agenda'))}
+              className={`px-3 py-1.5 rounded-chip font-medium transition-colors ${
                 viewMode === 'agenda'
-                  ? 'bg-indigo-600 text-white font-semibold'
-                  : 'text-neutral-400 hover:text-white'
+                  ? 'bg-brand-600 text-white'
+                  : 'text-ink-soft hover:text-ink'
               }`}
             >
               Agenda
             </button>
           </div>
 
-          {/* 12h (AM/PM) vs 24h format toggle */}
-          <div className="flex items-center bg-neutral-900 border border-neutral-800 rounded-xl p-1 text-xs" title="Toggle time format">
+          {/* 12h / 24h toggle */}
+          <div className="inline-flex items-center bg-panel border border-line rounded-control p-1 text-xs" title="Time format">
             <button
+              type="button"
               onClick={() => {
                 setIs12h(true);
                 updateSettings({ timeFormat: '12h' });
               }}
-              className={`px-2.5 py-1 rounded-lg font-medium transition-all ${
-                is12h
-                  ? 'bg-indigo-600 text-white font-semibold'
-                  : 'text-neutral-400 hover:text-white'
+              className={`px-2.5 py-1.5 rounded-chip font-medium transition-colors ${
+                is12h ? 'bg-rail text-ink' : 'text-ink-soft hover:text-ink'
               }`}
             >
-              12h (AM/PM)
+              12h
             </button>
             <button
+              type="button"
               onClick={() => {
                 setIs12h(false);
                 updateSettings({ timeFormat: '24h' });
               }}
-              className={`px-2.5 py-1 rounded-lg font-medium transition-all ${
-                !is12h
-                  ? 'bg-indigo-600 text-white font-semibold'
-                  : 'text-neutral-400 hover:text-white'
+              className={`px-2.5 py-1.5 rounded-chip font-medium transition-colors ${
+                !is12h ? 'bg-rail text-ink' : 'text-ink-soft hover:text-ink'
               }`}
             >
               24h
             </button>
           </div>
 
+          {/* More menu holding Reset day & Clear day */}
+          {dayBlocks.length > 0 && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                aria-expanded={moreMenuOpen}
+                aria-haspopup="menu"
+                aria-label="More day actions"
+                className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-control border border-line bg-panel hover:bg-rail text-ink-soft hover:text-ink transition-colors"
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+              {moreMenuOpen && (
+                <div
+                  role="menu"
+                  className="surface pop-in absolute right-0 mt-1.5 w-44 p-1.5 z-30 border border-line"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setIsResetDayModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-chip text-xs font-medium text-ink hover:bg-rail text-left"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-ink-soft" />
+                    <span>Reset day</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setIsClearDayModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-chip text-xs font-medium text-rose-400 hover:bg-rail text-left"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Clear day</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           <button
+            type="button"
             onClick={() => handleOpenAdd()}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-sm shadow-indigo-950 transition-colors"
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm transition-colors"
           >
             <Plus className="w-4 h-4" />
-            <span>Add Block</span>
+            <span>Add block</span>
           </button>
         </div>
       </div>
 
-      {/* Planned vs Actual Time Summary Banner */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 rounded-2xl bg-neutral-900/90 border border-neutral-800">
-        <div>
-          <span className="text-[11px] font-semibold text-neutral-400 uppercase tracking-wider">
-            Planned Duration
-          </span>
-          <div className="text-xl font-bold text-neutral-100 mt-0.5">
-            {formatDuration(totalPlannedMinutes)}
-          </div>
-        </div>
+      {/* Compact Day Ribbon */}
+      <DayRibbon
+        blocks={ribbonBlocks}
+        dayStartHour={settings.dayStartHour}
+        dayEndHour={settings.dayEndHour}
+        nowMinutes={nowMinutes}
+        onSelect={(id) => {
+          const found = dayBlocks.find((b) => b.id === id);
+          if (found) handleOpenEdit(found);
+        }}
+      />
 
-        <div>
-          <span className="text-[11px] font-semibold text-neutral-400 uppercase tracking-wider">
-            Actual Tracked Duration
-          </span>
-          <div className="text-xl font-bold text-sky-400 mt-0.5">
-            {formatDuration(totalActualMinutes)}
+      {/* Quiet banner for yesterday's slipped blocks */}
+      {yesterdaySlippedBlocks.length > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-control bg-panel border border-line text-sm">
+          <div className="flex items-center gap-2.5 text-ink">
+            <span className="w-2 h-2 rounded-full bg-rose-400 shrink-0" aria-hidden="true" />
+            <span>
+              {yesterdaySlippedBlocks.length === 1
+                ? '1 block from yesterday did not happen.'
+                : `${yesterdaySlippedBlocks.length} blocks from yesterday did not happen.`}
+            </span>
           </div>
-        </div>
-
-        <div>
-          <span className="text-[11px] font-semibold text-neutral-400 uppercase tracking-wider">
-            Time Variance
-          </span>
-          <div
-            className={`text-xl font-bold mt-0.5 ${
-              varianceMinutes > 0
-                ? 'text-amber-400'
-                : varianceMinutes < 0
-                ? 'text-indigo-400'
-                : 'text-neutral-200'
-            }`}
+          <button
+            type="button"
+            onClick={() => setCarryOverOpen(true)}
+            className="min-h-[36px] px-3.5 py-1.5 rounded-control border border-line bg-canvas hover:bg-rail text-ink font-medium text-xs transition-colors self-start sm:self-auto shrink-0"
           >
-            {varianceMinutes >= 0 ? '+' : ''}
-            {formatDuration(varianceMinutes)}
-          </div>
-          <span className="text-[10px] text-neutral-500">
-            {varianceMinutes > 0
-              ? 'Spent more time than planned'
-              : varianceMinutes < 0
-              ? 'Spent less time than planned'
-              : 'Exact match'}
-          </span>
+            Move them to today
+          </button>
         </div>
-      </div>
+      )}
 
       {/* Main Grid: Schedule View & Unscheduled Tasks Sidebar */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
@@ -462,11 +676,8 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                   return (
                     <div
                       key={block.id}
-                      className={`p-4 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-                        isDone
-                          ? 'bg-neutral-950/40 border-neutral-850'
-                          : 'bg-neutral-900/80 border-neutral-800 hover:border-neutral-700'
-                      }`}
+                      style={getBlockSurfaceStyle(block)}
+                      className={`[content-visibility:auto] [contain-intrinsic-size:auto_56px] p-4 rounded-control border transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${getBlockStatusClass(block.status)}`}
                     >
                       <div className="flex items-start gap-3.5">
                         <button
@@ -482,7 +693,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                                 : block.plannedDuration,
                             })
                           }
-                          className={`w-6 h-6 rounded-lg flex items-center justify-center mt-0.5 border transition-all ${
+                          className={`w-6 h-6 rounded-lg flex items-center justify-center mt-0.5 border transition-colors ${
                             isDone
                               ? 'bg-emerald-500 border-emerald-500 text-white'
                               : 'border-neutral-700 hover:border-neutral-500 text-transparent'
@@ -494,7 +705,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                         <div>
                           <div className="flex items-center gap-2 flex-wrap">
                             <span
-                              className={`text-sm font-bold ${
+                              className={`text-sm font-bold transition-colors duration-200 ${
                                 isDone ? 'line-through text-neutral-500' : 'text-neutral-100'
                               }`}
                             >
@@ -549,9 +760,9 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                                 const currentIsWork = block.includeInWorkingTime !== false;
                                 updateScheduleBlock(block.id, { includeInWorkingTime: !currentIsWork });
                               }}
-                              className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md border transition-all cursor-pointer ${
+                              className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${
                                 block.includeInWorkingTime !== false
-                                  ? 'bg-indigo-950/60 border-indigo-500/40 text-indigo-300 hover:bg-indigo-900/60'
+                                  ? 'bg-brand-950/60 border-brand-500/40 text-brand-300 hover:bg-brand-900/60'
                                   : 'bg-neutral-900 border-neutral-800 text-neutral-500 hover:text-neutral-300 hover:border-neutral-700'
                               }`}
                               title={
@@ -562,7 +773,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                             >
                               <span
                                 className={`w-1.5 h-1.5 rounded-full ${
-                                  block.includeInWorkingTime !== false ? 'bg-indigo-400' : 'bg-neutral-600'
+                                  block.includeInWorkingTime !== false ? 'bg-brand-400' : 'bg-neutral-600'
                                 }`}
                               />
                               <span>
@@ -576,7 +787,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                               {formatTimeRange(block.startTime, block.endTime, is12h, block.endsNextDay)}
                             </span>
                             {block.endsNextDay && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-brand-500/15 text-brand-300 border border-brand-500/30">
                                 🌙 +1d Overnight
                               </span>
                             )}
@@ -599,7 +810,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                                           blockVariance > 0
                                             ? 'text-amber-400 font-medium'
                                             : blockVariance < 0
-                                            ? 'text-indigo-400 font-medium'
+                                            ? 'text-brand-400 font-medium'
                                             : 'text-emerald-400 font-medium'
                                         }
                                       >
@@ -622,9 +833,20 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                       </div>
 
                       {/* Action buttons */}
-                      <div className="flex items-center gap-2 self-end sm:self-center">
+                      <div className="flex items-center gap-1.5 self-end sm:self-center">
+                        {!isDone && block.status !== 'cancelled' && (
+                          <button
+                            type="button"
+                            onClick={(e) => handleOpenMoveBlock(block, e.currentTarget)}
+                            className="min-h-[34px] px-2.5 rounded-control border border-line bg-canvas hover:bg-rail text-xs font-medium text-ink-soft hover:text-ink transition-colors"
+                            title="Move to another day"
+                          >
+                            Move
+                          </button>
+                        )}
                         {!isDone && (
                           <button
+                            type="button"
                             onClick={() =>
                               startTimer({
                                 title: block.title,
@@ -635,16 +857,19 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                                 linkedScheduleBlockId: block.id,
                               })
                             }
-                            className="p-2 rounded-xl bg-neutral-800 hover:bg-neutral-750 text-indigo-400 border border-neutral-700"
-                            title="Start Timer"
+                            className="p-2 rounded-control bg-canvas hover:bg-rail text-brand-400 border border-line"
+                            title="Start timer"
+                            aria-label={`Start timer for ${block.title}`}
                           >
                             <Play className="w-3.5 h-3.5" />
                           </button>
                         )}
                         <button
+                          type="button"
                           onClick={() => resetScheduleBlock(block.id)}
-                          className="p-2 rounded-xl bg-neutral-800 hover:bg-neutral-750 text-neutral-400 hover:text-indigo-400 border border-neutral-700 transition-colors"
-                          title="Reset progress to scheduled"
+                          className="p-2 rounded-control bg-canvas hover:bg-rail text-ink-soft hover:text-ink border border-line transition-colors"
+                          title="Reset progress"
+                          aria-label={`Reset ${block.title}`}
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                         </button>
@@ -684,12 +909,12 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                     className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-neutral-800 hover:bg-neutral-750 text-neutral-300 hover:text-white border border-neutral-700 transition-colors cursor-pointer"
                     title="Scroll to start of day (12:00 AM)"
                   >
-                    <Moon className="w-3.5 h-3.5 text-indigo-400" />
+                    <Moon className="w-3.5 h-3.5 text-brand-400" />
                     <span>Start of Day (12 AM)</span>
                   </button>
                   <button
                     onClick={() => scrollToHour(new Date().getHours())}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 hover:text-white border border-indigo-500/30 transition-colors cursor-pointer"
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-brand-600/20 hover:bg-brand-600/30 text-brand-300 hover:text-white border border-brand-500/30 transition-colors cursor-pointer"
                     title="Jump to current hour slot"
                   >
                     <Compass className="w-3.5 h-3.5" />
@@ -709,31 +934,23 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                     return startH === hour;
                   });
 
-                  // Time of day ambient divider
+                  // Time of day quiet gutter label (single word so it never wraps awkwardly in the 64px column)
                   let timeOfDayBanner = null;
                   if (hour === 0) {
                     timeOfDayBanner = (
-                      <div className="text-[10px] font-bold text-indigo-400/90 px-2 py-0.5 rounded bg-indigo-950/40 border border-indigo-900/40 inline-flex items-center gap-1 mb-1">
-                        <Moon className="w-3 h-3 text-indigo-400" /> Night (12:00 AM – 06:00 AM)
-                      </div>
+                      <div className="text-[11px] font-medium text-ink-soft mb-1">Night</div>
                     );
                   } else if (hour === 6) {
                     timeOfDayBanner = (
-                      <div className="text-[10px] font-bold text-amber-400/90 px-2 py-0.5 rounded bg-amber-950/40 border border-amber-900/40 inline-flex items-center gap-1 mb-1">
-                        <Sun className="w-3 h-3 text-amber-400" /> Morning (06:00 AM – 12:00 PM)
-                      </div>
+                      <div className="text-[11px] font-medium text-amber-500 mb-1">Morning</div>
                     );
                   } else if (hour === 12) {
                     timeOfDayBanner = (
-                      <div className="text-[10px] font-bold text-sky-400/90 px-2 py-0.5 rounded bg-sky-950/40 border border-sky-900/40 inline-flex items-center gap-1 mb-1">
-                        <Sun className="w-3 h-3 text-sky-400" /> Afternoon (12:00 PM – 06:00 PM)
-                      </div>
+                      <div className="text-[11px] font-medium text-brand-400 mb-1">Afternoon</div>
                     );
                   } else if (hour === 18) {
                     timeOfDayBanner = (
-                      <div className="text-[10px] font-bold text-purple-400/90 px-2 py-0.5 rounded bg-purple-950/40 border border-purple-900/40 inline-flex items-center gap-1 mb-1">
-                        <Moon className="w-3 h-3 text-purple-400" /> Evening & Late Night (06:00 PM – 12:00 AM)
-                      </div>
+                      <div className="text-[11px] font-medium text-ink-soft mb-1">Evening</div>
                     );
                   }
 
@@ -750,7 +967,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                         {blocksInHour.length === 0 ? (
                           <div
                             onClick={() => handleOpenAdd(hourStr)}
-                            className="h-10 rounded-xl hover:bg-neutral-850/40 border border-transparent hover:border-neutral-800 cursor-pointer flex items-center px-3 text-xs text-neutral-600 hover:text-neutral-400 transition-all opacity-0 group-hover:opacity-100"
+                            className="h-10 rounded-xl hover:bg-neutral-850/40 border border-transparent hover:border-neutral-800 cursor-pointer flex items-center px-3 text-xs text-neutral-600 hover:text-neutral-400 transition-opacity opacity-0 group-hover:opacity-100"
                           >
                             <Plus className="w-3.5 h-3.5 mr-1" /> Add block at {hourFormatted}
                           </div>
@@ -761,12 +978,9 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                               return (
                                 <div
                                   key={block.id}
+                                  style={getBlockSurfaceStyle(block)}
                                   onClick={() => handleOpenEdit(block)}
-                                  className={`p-3 rounded-xl border cursor-pointer transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 group/item ${
-                                    isDone
-                                      ? 'bg-neutral-950/60 border-neutral-850 opacity-70'
-                                      : 'bg-neutral-850/80 border-neutral-750 hover:border-indigo-500/50 hover:bg-neutral-800 shadow-xs'
-                                  }`}
+                                  className={`p-3 rounded-control border cursor-pointer transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 group/item ${getBlockStatusClass(block.status)}`}
                                 >
                                   <div className="flex items-center gap-2.5">
                                     <button
@@ -783,7 +997,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                                             : block.plannedDuration,
                                         });
                                       }}
-                                      className={`w-5 h-5 rounded-md flex items-center justify-center border transition-all shrink-0 ${
+                                      className={`w-5 h-5 rounded-md flex items-center justify-center border transition-colors shrink-0 ${
                                         isDone
                                           ? 'bg-emerald-500 border-emerald-500 text-white'
                                           : 'border-neutral-700 hover:border-neutral-500 text-transparent'
@@ -795,7 +1009,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
 
                                     <div className="flex items-center gap-2 flex-wrap">
                                       <span
-                                        className={`text-xs font-bold ${
+                                        className={`text-xs font-bold transition-colors duration-200 ${
                                           isDone ? 'line-through text-neutral-500' : 'text-neutral-100'
                                         }`}
                                       >
@@ -848,9 +1062,9 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                                           const currentIsWork = block.includeInWorkingTime !== false;
                                           updateScheduleBlock(block.id, { includeInWorkingTime: !currentIsWork });
                                         }}
-                                        className={`inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded-md border transition-all cursor-pointer ${
+                                        className={`inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded-md border transition-colors cursor-pointer ${
                                           block.includeInWorkingTime !== false
-                                            ? 'bg-indigo-950/60 border-indigo-500/40 text-indigo-300 hover:bg-indigo-900/60'
+                                            ? 'bg-brand-950/60 border-brand-500/40 text-brand-300 hover:bg-brand-900/60'
                                             : 'bg-neutral-900 border-neutral-800 text-neutral-500 hover:text-neutral-300 hover:border-neutral-700'
                                         }`}
                                         title={
@@ -861,7 +1075,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                                       >
                                         <span
                                           className={`w-1.5 h-1.5 rounded-full ${
-                                            block.includeInWorkingTime !== false ? 'bg-indigo-400' : 'bg-neutral-600'
+                                            block.includeInWorkingTime !== false ? 'bg-brand-400' : 'bg-neutral-600'
                                           }`}
                                         />
                                         <span>
@@ -877,7 +1091,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                                         {formatTimeRange(block.startTime, block.endTime, is12h, block.endsNextDay)}
                                       </span>
                                       {block.endsNextDay && (
-                                        <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                                        <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-brand-500/20 text-brand-300 border border-brand-500/30">
                                           🌙 +1d
                                         </span>
                                       )}
@@ -895,34 +1109,53 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                                     </div>
 
                                     {/* Action buttons on timeline block */}
-                                    <div className="flex items-center gap-1.5 opacity-90 sm:opacity-0 group-hover/item:opacity-100 transition-opacity">
+                                    <div className="flex items-center gap-1.5 opacity-100 sm:opacity-0 sm:group-hover/item:opacity-100 sm:focus-within:opacity-100 transition-opacity">
+                                      {!isDone && block.status !== 'cancelled' && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleOpenMoveBlock(block, e.currentTarget);
+                                          }}
+                                          className="px-2 py-1 rounded-chip bg-canvas hover:bg-rail text-xs font-medium text-ink-soft hover:text-ink border border-line transition-colors"
+                                          title="Move to another day"
+                                        >
+                                          Move
+                                        </button>
+                                      )}
                                       <button
+                                        type="button"
                                         onClick={(e) => {
                                           e.stopPropagation();
                                           resetScheduleBlock(block.id);
                                         }}
-                                        className="p-1.5 rounded-lg bg-neutral-900/80 hover:bg-neutral-700 text-neutral-400 hover:text-indigo-400 transition-colors"
-                                        title="Reset block progress to scheduled"
+                                        className="p-1.5 rounded-chip bg-canvas hover:bg-rail text-ink-soft hover:text-ink border border-line transition-colors"
+                                        title="Reset progress"
+                                        aria-label={`Reset ${block.title}`}
                                       >
                                         <RotateCcw className="w-3.5 h-3.5" />
                                       </button>
                                       <button
+                                        type="button"
                                         onClick={(e) => {
                                           e.stopPropagation();
                                           handleOpenEdit(block);
                                         }}
-                                        className="p-1.5 rounded-lg bg-neutral-900/80 hover:bg-neutral-700 text-neutral-400 hover:text-neutral-200 transition-colors"
-                                        title="Edit activity"
+                                        className="p-1.5 rounded-chip bg-canvas hover:bg-rail text-ink-soft hover:text-ink border border-line transition-colors"
+                                        title="Edit block"
+                                        aria-label={`Edit ${block.title}`}
                                       >
                                         <Edit2 className="w-3.5 h-3.5" />
                                       </button>
                                       <button
+                                        type="button"
                                         onClick={(e) => {
                                           e.stopPropagation();
                                           setDeleteTargetId(block.id);
                                         }}
-                                        className="p-1.5 rounded-lg bg-neutral-900/80 hover:bg-rose-500/20 text-neutral-400 hover:text-rose-400 transition-colors"
-                                        title="Delete scheduled activity"
+                                        className="p-1.5 rounded-chip bg-canvas hover:bg-rail text-ink-soft hover:text-rose-400 border border-line transition-colors"
+                                        title="Delete block"
+                                        aria-label={`Delete ${block.title}`}
                                       >
                                         <Trash2 className="w-3.5 h-3.5" />
                                       </button>
@@ -947,12 +1180,12 @@ export const DailyPlannerView: React.FC = React.memo(() => {
           <div className="p-4 rounded-2xl bg-neutral-900/90 border border-neutral-800 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Layers className="w-4 h-4 text-indigo-400" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-200">
-                  Unscheduled Tasks
+                <Layers className="w-4 h-4 text-brand-400" />
+                <h3 className="font-display text-sm font-semibold text-ink">
+                  Unscheduled tasks
                 </h3>
               </div>
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-neutral-800 text-neutral-400">
+              <span className="text-xs font-medium text-ink-soft tnum">
                 {unscheduledTasks.length}
               </span>
             </div>
@@ -1001,7 +1234,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                       setOverlapWarning(checkOverlap(start, end, isOvernight));
                       setIsAddingBlock(true);
                     }}
-                    className="p-3 rounded-xl bg-neutral-950/70 border border-neutral-800 hover:border-indigo-500/50 hover:bg-neutral-850 cursor-pointer transition-all space-y-1.5 text-xs"
+                    className="p-3 rounded-xl bg-neutral-950/70 border border-neutral-800 hover:border-brand-500/50 hover:bg-neutral-850 cursor-pointer transition-colors space-y-1.5 text-xs"
                   >
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-neutral-200 line-clamp-1">{t.title}</span>
@@ -1024,7 +1257,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
       {isAddingBlock && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
           <div
-            className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-neutral-900 border border-neutral-800 rounded-2xl p-6 shadow-2xl space-y-4"
+            className="sheet-in w-full max-w-lg max-h-[90vh] overflow-y-auto bg-neutral-900 border border-neutral-800 rounded-2xl p-6 shadow-2xl space-y-4"
             role="dialog"
             aria-modal="true"
             aria-labelledby="planner-modal-title"
@@ -1061,7 +1294,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                     }
                   }}
                   placeholder="e.g. Deep Work: Graph Algorithms"
-                  className="w-full px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500"
+                  className="w-full px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-brand-500"
                 />
               </div>
 
@@ -1085,7 +1318,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                                 applyPlannerTimeChange(newTime, endTime);
                               }}
                               className={`px-1.5 py-0.5 rounded transition-colors ${
-                                ampm === 'AM' ? 'bg-indigo-600 text-white font-bold' : 'text-neutral-400 hover:text-neutral-200'
+                                ampm === 'AM' ? 'bg-brand-600 text-white font-bold' : 'text-neutral-400 hover:text-neutral-200'
                               }`}
                             >
                               AM
@@ -1098,7 +1331,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                                 applyPlannerTimeChange(newTime, endTime);
                               }}
                               className={`px-1.5 py-0.5 rounded transition-colors ${
-                                ampm === 'PM' ? 'bg-indigo-600 text-white font-bold' : 'text-neutral-400 hover:text-neutral-200'
+                                ampm === 'PM' ? 'bg-brand-600 text-white font-bold' : 'text-neutral-400 hover:text-neutral-200'
                               }`}
                             >
                               PM
@@ -1113,7 +1346,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                     type="time"
                     value={startTime}
                     onChange={(e) => applyPlannerTimeChange(e.target.value, endTime)}
-                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500 font-mono"
+                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-brand-500 font-mono"
                   />
                   <div className="text-[11px] text-neutral-400 mt-1 font-mono">
                     12h: {formatTimeDisplay(startTime, true)}
@@ -1139,7 +1372,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                                 applyPlannerTimeChange(startTime, newTime);
                               }}
                               className={`px-1.5 py-0.5 rounded transition-colors ${
-                                ampm === 'AM' ? 'bg-indigo-600 text-white font-bold' : 'text-neutral-400 hover:text-neutral-200'
+                                ampm === 'AM' ? 'bg-brand-600 text-white font-bold' : 'text-neutral-400 hover:text-neutral-200'
                               }`}
                             >
                               AM
@@ -1152,7 +1385,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                                 applyPlannerTimeChange(startTime, newTime);
                               }}
                               className={`px-1.5 py-0.5 rounded transition-colors ${
-                                ampm === 'PM' ? 'bg-indigo-600 text-white font-bold' : 'text-neutral-400 hover:text-neutral-200'
+                                ampm === 'PM' ? 'bg-brand-600 text-white font-bold' : 'text-neutral-400 hover:text-neutral-200'
                               }`}
                             >
                               PM
@@ -1167,7 +1400,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                     type="time"
                     value={endTime}
                     onChange={(e) => applyPlannerTimeChange(startTime, e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500 font-mono"
+                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-brand-500 font-mono"
                   />
                   <div className="text-[11px] text-neutral-400 mt-1 font-mono">
                     12h: {formatTimeDisplay(endTime, true)}
@@ -1186,7 +1419,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                       setEndsNextDay(checked);
                       setOverlapWarning(checkOverlap(startTime, endTime, checked, editingBlock?.id));
                     }}
-                    className="w-4 h-4 rounded border-neutral-700 bg-neutral-950 text-indigo-600 focus:ring-indigo-500 focus:ring-offset-neutral-900"
+                    className="w-4 h-4 rounded border-neutral-700 bg-neutral-950 text-brand-600 focus:ring-brand-500 focus:ring-offset-neutral-900"
                   />
                   <div className="text-xs">
                     <span className="font-semibold text-neutral-200 flex items-center gap-1.5">
@@ -1200,7 +1433,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
 
                 <div className="pt-2 border-t border-neutral-800 flex items-center justify-between text-xs font-mono">
                   <span className="text-neutral-400">Calculated Planned Duration:</span>
-                  <span className="text-indigo-300 font-semibold">
+                  <span className="text-brand-300 font-semibold">
                     {formatDuration(
                       calculateScheduleDuration(
                         startTime,
@@ -1286,7 +1519,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                       setIncludeInWorkingTime(true);
                     }
                   }}
-                  className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500"
+                  className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-brand-500"
                 >
                   <option value="">None (Stand-alone Activity)</option>
                   {goals
@@ -1357,7 +1590,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                       setIncludeInWorkingTime(e.target.checked);
                       setIncludeInWorkingTimeTouched(true);
                     }}
-                    className="w-4 h-4 mt-0.5 rounded text-indigo-600 focus:ring-indigo-500 border-neutral-700 bg-neutral-900 cursor-pointer"
+                    className="w-4 h-4 mt-0.5 rounded text-brand-600 focus:ring-brand-500 border-neutral-700 bg-neutral-900 cursor-pointer"
                   />
                   <div className="flex flex-col">
                     <span className="text-xs font-semibold text-neutral-100 flex items-center gap-1.5">
@@ -1365,7 +1598,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                       <span
                         className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
                           includeInWorkingTime
-                            ? 'bg-indigo-600/30 text-indigo-300 border border-indigo-500/30'
+                            ? 'bg-brand-600/30 text-brand-300 border border-brand-500/30'
                             : 'bg-neutral-800 text-neutral-400'
                         }`}
                       >
@@ -1450,7 +1683,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                           await deleteScheduleBlock(editingBlock.id);
                           setIsAddingBlock(false);
                         }}
-                        className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/20 transition-colors"
+                        className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl bg-brand-500/10 hover:bg-brand-500/20 text-brand-300 border border-brand-500/20 transition-colors"
                         title="Remove from today's schedule and return task to unscheduled backlog"
                       >
                         <Layers className="w-3.5 h-3.5" />
@@ -1472,7 +1705,7 @@ export const DailyPlannerView: React.FC = React.memo(() => {
                   </button>
                   <button
                     type="submit"
-                    className="px-5 py-2 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs"
+                    className="px-5 py-2 text-xs font-semibold rounded-xl bg-brand-600 hover:bg-brand-500 text-white shadow-xs"
                   >
                     {editingBlock ? 'Save Changes' : 'Schedule Activity'}
                   </button>
@@ -1511,14 +1744,38 @@ export const DailyPlannerView: React.FC = React.memo(() => {
       {/* Reset Day Confirmation */}
       <ConfirmModal
         isOpen={isResetDayModalOpen}
-        title="Reset Today's Schedule Progress"
-        message="This will reset all scheduled activities on this date back to 'scheduled' status, with 0 actual minutes tracked. Continue?"
-        confirmLabel="Reset Progress"
+        title="Reset day"
+        message="Reset all planned blocks on this date back to scheduled with 0 actual minutes tracked?"
+        confirmLabel="Reset day"
         onConfirm={async () => {
           await resetScheduleBlocksForDate(selectedDate);
           setIsResetDayModalOpen(false);
         }}
         onCancel={() => setIsResetDayModalOpen(false)}
+      />
+
+      {/* Move to another day sheet */}
+      <RescheduleSheet
+        open={Boolean(movingBlock)}
+        title={movingBlock ? `Move "${movingBlock.title}"` : 'Move block'}
+        subtitle="Placed in the first free slot on the new day. Linked open tasks move with it."
+        today={todayStr}
+        targets={moveTargets}
+        error={moveError}
+        confirmLabel="Move"
+        onConfirm={(choice) => void handleConfirmMoveBlock(choice)}
+        onClose={handleCloseMoveBlock}
+      />
+
+      {/* Carry over yesterday's slipped blocks preview sheet */}
+      <CarryOverSheet
+        open={carryOverOpen}
+        plan={carryOverPreview}
+        is12h={is12h}
+        targetLabel="today"
+        submitting={carryOverSubmitting}
+        onConfirm={() => void handleConfirmCarryOver()}
+        onClose={() => setCarryOverOpen(false)}
       />
     </div>
   );

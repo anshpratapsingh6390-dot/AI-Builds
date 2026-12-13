@@ -233,16 +233,12 @@ export const DataSettingsView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 pb-12 animate-in fade-in duration-200">
+    <div className="space-y-6 pb-12">
       {/* Top Header */}
-      <div>
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-400">
-          <Settings className="w-3.5 h-3.5" />
-          <span>Local Data Sovereignty & Preferences</span>
-        </div>
-        <h1 className="text-2xl font-extrabold text-neutral-100 mt-0.5">Data & Settings</h1>
-        <p className="text-xs text-neutral-400">
-          Export full database backups, restore previous snapshots, customize formula weights, and manage categories.
+      <div className="space-y-1">
+        <h1 className="font-display text-2xl font-semibold text-ink">Settings & backup</h1>
+        <p className="text-sm text-ink-soft">
+          Saved on this device in browser storage (IndexedDB). Export backups, restore snapshots, and adjust preferences.
         </p>
       </div>
 
@@ -250,22 +246,22 @@ export const DataSettingsView: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Left Column: Data Backups & CSV Export */}
         <div className="space-y-6">
-          {/* Backup & Restore Card */}
-          <div className="p-6 rounded-2xl bg-neutral-900/90 border border-neutral-800 space-y-4">
+          {/* Backup & Restore */}
+          <div className="p-6 rounded-panel bg-surface border border-line space-y-4">
             <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+              <div className="p-2 rounded-control bg-brand-950 text-brand-400 border border-brand-400/30">
                 <Database className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-neutral-100">Database Backup & Recovery</h3>
-                <p className="text-xs text-neutral-400">Save a complete snapshot to your computer.</p>
+                <h2 className="font-display text-base font-semibold text-ink">Backup and restore</h2>
+                <p className="text-xs text-ink-soft">Download a full snapshot or restore from a previous file.</p>
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
               <button
                 onClick={handleExportJson}
-                className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-sm shadow-indigo-950 transition-colors"
+                className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs shadow-sm shadow-brand-950 transition-colors"
               >
                 <Download className="w-4 h-4" />
                 <span>Export JSON Backup</span>
@@ -283,35 +279,42 @@ export const DataSettingsView: React.FC = () => {
                   htmlFor="backup-input"
                   className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-neutral-800 hover:bg-neutral-750 text-neutral-200 border border-neutral-700 font-semibold text-xs cursor-pointer transition-colors"
                 >
-                  <Upload className="w-4 h-4 text-indigo-400" />
+                  <Upload className="w-4 h-4 text-brand-400" />
                   <span>Restore from JSON</span>
                 </label>
               </div>
             </div>
 
             {/* Restore conflict mode */}
-            <div className="flex items-center gap-4 text-xs text-neutral-400 pt-1">
-              <span className="font-medium text-neutral-300">Restore mode:</span>
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="radio"
-                  name="restoreMode"
-                  checked={restoreMode === 'replace'}
-                  onChange={() => setRestoreMode('replace')}
-                  className="accent-indigo-500"
-                />
-                <span>Replace Existing</span>
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="radio"
-                  name="restoreMode"
-                  checked={restoreMode === 'merge'}
-                  onChange={() => setRestoreMode('merge')}
-                  className="accent-indigo-500"
-                />
-                <span>Merge with Existing</span>
-              </label>
+            <div className="space-y-1.5 pt-1">
+              <div className="flex items-center gap-4 text-xs text-ink-soft">
+                <span className="font-medium text-ink">Restore mode:</span>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="restoreMode"
+                    checked={restoreMode === 'replace'}
+                    onChange={() => setRestoreMode('replace')}
+                    className="accent-brand-500"
+                  />
+                  <span>Replace existing</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="restoreMode"
+                    checked={restoreMode === 'merge'}
+                    onChange={() => setRestoreMode('merge')}
+                    className="accent-brand-500"
+                  />
+                  <span>Merge with existing</span>
+                </label>
+              </div>
+              {restoreMode === 'replace' && (
+                <p className="text-xs text-amber-400">
+                  This replaces everything on this device. Download a backup first.
+                </p>
+              )}
             </div>
 
             {importStatus && (
@@ -337,45 +340,38 @@ export const DataSettingsView: React.FC = () => {
             </div>
           </div>
 
-          {/* Service Worker & Offline Cache Diagnostics Card */}
-          <div className="p-6 rounded-2xl bg-neutral-900/90 border border-neutral-800 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  <ShieldCheck className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-neutral-100">Offline-First Service Worker & Cache</h3>
-                  <p className="text-xs text-neutral-400">Zero network dependencies for routine daily use.</p>
-                </div>
+          {/* Saved on this device */}
+          <div className="p-6 rounded-panel bg-surface border border-line space-y-4">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-control bg-emerald-950/60 text-emerald-400 border border-emerald-500/20">
+                <ShieldCheck className="w-5 h-5" />
               </div>
-
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-semibold">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span>Offline Ready</span>
+              <div>
+                <h2 className="font-display text-base font-semibold text-ink">Saved on this device</h2>
+                <p className="text-xs text-ink-soft">Works offline with browser storage.</p>
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3 pt-1 text-xs">
-              <div className="p-3 rounded-xl bg-neutral-950 border border-neutral-850 space-y-1">
-                <span className="text-[10px] uppercase font-semibold text-neutral-500">Service Worker</span>
-                <div className="font-bold text-neutral-200">Precached & Active</div>
-                <span className="text-[10px] text-neutral-400">App shell cached via Workbox</span>
+              <div className="p-3 rounded-control bg-canvas border border-line space-y-1">
+                <span className="text-xs text-ink-soft">Offline cache</span>
+                <div className="font-semibold text-ink">Ready for offline use</div>
+                <span className="text-[11px] text-ink-soft">App files cached locally</span>
               </div>
 
-              <div className="p-3 rounded-xl bg-neutral-950 border border-neutral-850 space-y-1">
-                <span className="text-[10px] uppercase font-semibold text-neutral-500">IndexedDB Storage</span>
-                <div className="font-bold text-indigo-400 font-mono">
-                  {storageInfo ? `${storageInfo.usedMb} MB used` : 'Active (~100% free)'}
+              <div className="p-3 rounded-control bg-canvas border border-line space-y-1">
+                <span className="text-xs text-ink-soft">Device storage</span>
+                <div className="font-semibold text-brand-400 tnum">
+                  {storageInfo ? `${storageInfo.usedMb} MB used` : 'Active'}
                 </div>
-                <span className="text-[10px] text-neutral-400">
-                  {storageInfo ? `of ~${storageInfo.quotaMb} MB device quota` : 'Persistent offline'}
+                <span className="text-[11px] text-ink-soft tnum">
+                  {storageInfo ? `of ~${storageInfo.quotaMb} MB available` : 'Saved locally'}
                 </span>
               </div>
             </div>
 
             <div className="flex items-center justify-between pt-2">
-              <span className="text-xs text-neutral-400">Install as standalone app:</span>
+              <span className="text-xs text-ink-soft">Install as standalone app:</span>
               <PWAInstallButton />
             </div>
           </div>
@@ -478,9 +474,9 @@ export const DataSettingsView: React.FC = () => {
                     setThemeState('light');
                     setTheme('light');
                   }}
-                  className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl border text-xs font-semibold transition-all ${
+                  className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl border text-xs font-semibold transition-colors ${
                     theme === 'light'
-                      ? 'bg-indigo-600/10 border-indigo-500 text-indigo-600 dark:text-indigo-400 ring-2 ring-indigo-500/30'
+                      ? 'bg-brand-600/10 border-brand-500 text-brand-600 dark:text-brand-400 ring-2 ring-brand-500/30'
                       : 'bg-neutral-950/60 border-neutral-800 text-neutral-400 hover:text-neutral-200 hover:border-neutral-700'
                   }`}
                 >
@@ -494,13 +490,13 @@ export const DataSettingsView: React.FC = () => {
                     setThemeState('dark');
                     setTheme('dark');
                   }}
-                  className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl border text-xs font-semibold transition-all ${
+                  className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl border text-xs font-semibold transition-colors ${
                     theme === 'dark'
-                      ? 'bg-indigo-600/10 border-indigo-500 text-indigo-600 dark:text-indigo-400 ring-2 ring-indigo-500/30'
+                      ? 'bg-brand-600/10 border-brand-500 text-brand-600 dark:text-brand-400 ring-2 ring-brand-500/30'
                       : 'bg-neutral-950/60 border-neutral-800 text-neutral-400 hover:text-neutral-200 hover:border-neutral-700'
                   }`}
                 >
-                  <Moon className="w-4 h-4 text-indigo-400" />
+                  <Moon className="w-4 h-4 text-brand-400" />
                   <span>Dark</span>
                 </button>
 
@@ -510,9 +506,9 @@ export const DataSettingsView: React.FC = () => {
                     setThemeState('system');
                     setTheme('system');
                   }}
-                  className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl border text-xs font-semibold transition-all ${
+                  className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl border text-xs font-semibold transition-colors ${
                     theme === 'system'
-                      ? 'bg-indigo-600/10 border-indigo-500 text-indigo-600 dark:text-indigo-400 ring-2 ring-indigo-500/30'
+                      ? 'bg-brand-600/10 border-brand-500 text-brand-600 dark:text-brand-400 ring-2 ring-brand-500/30'
                       : 'bg-neutral-950/60 border-neutral-800 text-neutral-400 hover:text-neutral-200 hover:border-neutral-700'
                   }`}
                 >
@@ -590,21 +586,19 @@ export const DataSettingsView: React.FC = () => {
             <div className="pt-3 border-t border-neutral-800 space-y-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-200">
-                    Productivity Score Weights
+                  <h4 className="font-display text-sm font-semibold text-ink">
+                    Score weights
                   </h4>
-                  <p className="text-[11px] text-neutral-500">
-                    Must total 100%. (Current: {totalWeight}%)
+                  <p className="text-xs text-ink-soft tnum">
+                    Must total 100% (currently {totalWeight}%).
                   </p>
                 </div>
                 <span
-                  className={`text-[11px] font-bold px-2 py-0.5 rounded-md ${
-                    isWeightValid
-                      ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                      : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
+                  className={`text-xs font-medium ${
+                    isWeightValid ? 'text-emerald-400' : 'text-rose-400'
                   }`}
                 >
-                  {isWeightValid ? 'Valid' : 'Must sum to 100%'}
+                  {isWeightValid ? 'Valid' : 'Must total 100%'}
                 </span>
               </div>
 
@@ -621,7 +615,7 @@ export const DataSettingsView: React.FC = () => {
                     step="5"
                     value={taskWeight}
                     onChange={(e) => setTaskWeight(Number(e.target.value))}
-                    className="w-full accent-indigo-500 cursor-pointer"
+                    className="w-full accent-brand-500 cursor-pointer"
                   />
                 </div>
 
@@ -637,7 +631,7 @@ export const DataSettingsView: React.FC = () => {
                     step="5"
                     value={habitWeight}
                     onChange={(e) => setHabitWeight(Number(e.target.value))}
-                    className="w-full accent-indigo-500 cursor-pointer"
+                    className="w-full accent-brand-500 cursor-pointer"
                   />
                 </div>
 
@@ -653,7 +647,7 @@ export const DataSettingsView: React.FC = () => {
                     step="5"
                     value={schedWeight}
                     onChange={(e) => setSchedWeight(Number(e.target.value))}
-                    className="w-full accent-indigo-500 cursor-pointer"
+                    className="w-full accent-brand-500 cursor-pointer"
                   />
                 </div>
               </div>
@@ -663,7 +657,7 @@ export const DataSettingsView: React.FC = () => {
               <button
                 type="submit"
                 disabled={!isWeightValid}
-                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-semibold text-xs shadow-sm shadow-indigo-950 transition-colors"
+                className="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-500 disabled:opacity-40 text-white font-semibold text-xs shadow-sm shadow-brand-950 transition-colors"
               >
                 Save Preferences
               </button>
@@ -704,7 +698,7 @@ export const DataSettingsView: React.FC = () => {
                 placeholder="New Category name..."
                 value={newCatName}
                 onChange={(e) => setNewCatName(e.target.value)}
-                className="flex-1 px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-200 placeholder-neutral-500 text-xs focus:outline-none focus:border-indigo-500"
+                className="flex-1 px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-200 placeholder-neutral-500 text-xs focus:outline-none focus:border-brand-500"
               />
               <input
                 type="color"

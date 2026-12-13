@@ -1,3 +1,5 @@
+import type { RescheduleEntry } from '../design/reschedule';
+
 export type Priority = 'urgent' | 'high' | 'medium' | 'low';
 export type TaskStatus = 'not_started' | 'in_progress' | 'completed' | 'skipped' | 'cancelled';
 export type HabitFrequency = 'daily' | 'weekdays' | 'weekends' | 'custom_days';
@@ -41,6 +43,7 @@ export interface Task {
   updatedAt: string;
   completedAt?: string;
   delayReason?: string;
+  rescheduleHistory?: RescheduleEntry[];
 }
 
 export interface Habit {
@@ -101,6 +104,7 @@ export interface ScheduleBlock {
   recurrenceRule?: 'daily' | 'weekdays' | 'weekly';
   createdAt: string;
   updatedAt: string;
+  rescheduleHistory?: RescheduleEntry[];
 }
 
 export interface AIAssistantAction {
@@ -318,6 +322,7 @@ export interface UserSettings {
     scheduleAdherence: number;
   };
   showProductivityScore: boolean;
+  sidebarCollapsed?: boolean;
   activeTimerState?: ActiveTimerState;
   isInitialSeedCompleted?: boolean;
 }

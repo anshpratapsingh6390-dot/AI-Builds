@@ -320,16 +320,16 @@ const QuickAddModalContent: React.FC = () => {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
       <div
-        className="w-full max-w-xl bg-neutral-900 border border-neutral-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        className="surface sheet-in w-full max-w-xl overflow-hidden flex flex-col max-h-[90vh]"
         role="dialog"
         aria-modal="true"
         aria-labelledby="quick-add-title"
       >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-neutral-800 flex items-center justify-between bg-neutral-950/60">
+        <div className="px-6 py-4 border-b border-line flex items-center justify-between bg-rail/60">
           <div className="flex items-center gap-2">
-            <h3 id="quick-add-title" className="text-lg font-bold text-neutral-100">
-              Quick Add
+            <h3 id="quick-add-title" className="font-display text-lg font-semibold text-ink">
+              Add
             </h3>
             <span className="text-xs text-neutral-400">One Source of Truth</span>
           </div>
@@ -357,9 +357,9 @@ const QuickAddModalContent: React.FC = () => {
               <button
                 key={tab.id}
                 onClick={() => setQuickAddType(tab.id as typeof quickAddType)}
-                className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-t-xl transition-all border-b-2 ${
+                className={`flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-t-xl transition-colors border-b-2 ${
                   active
-                    ? 'border-indigo-500 text-indigo-400 bg-neutral-900'
+                    ? 'border-brand-500 text-brand-400 bg-neutral-900'
                     : 'border-transparent text-neutral-400 hover:text-neutral-200 hover:bg-neutral-850'
                 }`}
               >
@@ -383,7 +383,7 @@ const QuickAddModalContent: React.FC = () => {
                   placeholder="e.g. Implement Dijkstra's algorithm"
                   value={taskTitle}
                   onChange={(e) => setTaskTitle(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 placeholder-neutral-500 focus:outline-none focus:border-indigo-500 text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 placeholder-neutral-500 focus:outline-none focus:border-brand-500 text-sm"
                 />
               </div>
 
@@ -394,7 +394,7 @@ const QuickAddModalContent: React.FC = () => {
                   placeholder="Add details, links, or acceptance criteria..."
                   value={taskDesc}
                   onChange={(e) => setTaskDesc(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 placeholder-neutral-500 focus:outline-none focus:border-indigo-500 text-sm"
+                  className="w-full px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 placeholder-neutral-500 focus:outline-none focus:border-brand-500 text-sm"
                 />
               </div>
 
@@ -405,7 +405,7 @@ const QuickAddModalContent: React.FC = () => {
                     type="date"
                     value={taskDueDate}
                     onChange={(e) => setTaskDueDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-brand-500"
                   />
                 </div>
 
@@ -414,7 +414,7 @@ const QuickAddModalContent: React.FC = () => {
                   <select
                     value={taskPriority}
                     onChange={(e) => setTaskPriority(e.target.value as Priority)}
-                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-brand-500"
                   >
                     <option value="urgent">Urgent</option>
                     <option value="high">High</option>
@@ -428,7 +428,7 @@ const QuickAddModalContent: React.FC = () => {
                   <select
                     value={taskCategory}
                     onChange={(e) => setTaskCategory(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-brand-500"
                   >
                     {categories.map((c) => (
                       <option key={c.id} value={c.name}>
@@ -450,7 +450,7 @@ const QuickAddModalContent: React.FC = () => {
                     step="5"
                     value={taskDuration}
                     onChange={(e) => setTaskDuration(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-brand-500"
                   />
                 </div>
 
@@ -464,7 +464,7 @@ const QuickAddModalContent: React.FC = () => {
                       placeholder="algo, study, life-os"
                       value={taskTags}
                       onChange={(e) => setTaskTags(e.target.value)}
-                      className="w-full pl-8 pr-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-8 pr-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs focus:outline-none focus:border-brand-500"
                     />
                     <Tag className="w-3.5 h-3.5 text-neutral-500 absolute left-2.5 top-2.5" />
                   </div>
@@ -473,7 +473,7 @@ const QuickAddModalContent: React.FC = () => {
 
               {/* Interconnection links */}
               <div className="p-3.5 rounded-xl bg-neutral-950/80 border border-neutral-800/80 space-y-3">
-                <span className="text-xs font-semibold text-indigo-400 flex items-center gap-1.5">
+                <span className="text-xs font-semibold text-brand-400 flex items-center gap-1.5">
                   <Target className="w-3.5 h-3.5" /> Interconnect with Habit & Goal
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -521,7 +521,7 @@ const QuickAddModalContent: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm shadow-indigo-900/30"
+                  className="px-5 py-2 text-xs font-semibold rounded-xl bg-brand-600 hover:bg-brand-500 text-white shadow-sm shadow-brand-900/30"
                 >
                   Create Task
                 </button>
@@ -540,7 +540,7 @@ const QuickAddModalContent: React.FC = () => {
                   placeholder="e.g. Daily DSA Practice"
                   value={habitName}
                   onChange={(e) => setHabitName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 placeholder-neutral-500 focus:outline-none focus:border-indigo-500 text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 placeholder-neutral-500 focus:outline-none focus:border-brand-500 text-sm"
                 />
               </div>
 
@@ -647,7 +647,7 @@ const QuickAddModalContent: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white"
+                  className="px-5 py-2 text-xs font-semibold rounded-xl bg-brand-600 hover:bg-brand-500 text-white"
                 >
                   Create Habit
                 </button>
@@ -771,7 +771,7 @@ const QuickAddModalContent: React.FC = () => {
                       setSchedIncludeInWorkingTime(e.target.checked);
                       setSchedWorkTouched(true);
                     }}
-                    className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-neutral-700 bg-neutral-900 cursor-pointer"
+                    className="w-4 h-4 rounded text-brand-600 focus:ring-brand-500 border-neutral-700 bg-neutral-900 cursor-pointer"
                   />
                   <div className="text-xs">
                     <span className="font-semibold text-neutral-100 block">Count toward Working Time</span>
@@ -790,13 +790,13 @@ const QuickAddModalContent: React.FC = () => {
                       setSchedEndsNextDay(checked);
                       handleScheduleTimeChange(schedStart, schedEnd, schedDate, checked);
                     }}
-                    className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-neutral-700 bg-neutral-900 cursor-pointer"
+                    className="w-4 h-4 rounded text-brand-600 focus:ring-brand-500 border-neutral-700 bg-neutral-900 cursor-pointer"
                   />
                   <div className="text-xs">
                     <span className="font-semibold text-neutral-100 block">Crosses midnight (+1d)</span>
                     <span className="text-[10px] text-neutral-400">
                       Duration:{' '}
-                      <span className="font-mono text-indigo-300">
+                      <span className="font-mono text-brand-300">
                         {calculateScheduleDuration(
                           schedStart,
                           schedEnd,
@@ -811,7 +811,7 @@ const QuickAddModalContent: React.FC = () => {
 
               <div className="p-3 rounded-xl bg-neutral-950/80 border border-neutral-800 grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-indigo-400">Link Existing Task (Optional)</label>
+                  <label className="block text-xs font-semibold text-brand-400">Link Existing Task (Optional)</label>
                   <select
                     value={schedLinkedTask}
                     onChange={(e) => {
@@ -838,7 +838,7 @@ const QuickAddModalContent: React.FC = () => {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-indigo-400">Link to Goal (Optional)</label>
+                  <label className="block text-xs font-semibold text-brand-400">Link to Goal (Optional)</label>
                   <select
                     value={schedLinkedGoal}
                     onChange={(e) => {
@@ -872,7 +872,7 @@ const QuickAddModalContent: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white"
+                  className="px-5 py-2 text-xs font-semibold rounded-xl bg-brand-600 hover:bg-brand-500 text-white"
                 >
                   Schedule Activity
                 </button>
@@ -1019,9 +1019,9 @@ const QuickAddModalContent: React.FC = () => {
                 </div>
               </div>
 
-              <div className="p-3 rounded-xl bg-neutral-950/80 border border-indigo-500/25 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="p-3 rounded-xl bg-neutral-950/80 border border-brand-500/25 grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-semibold text-indigo-300 mb-1">
+                  <label className="block text-[11px] font-semibold text-brand-300 mb-1">
                     Synchronization Method
                   </label>
                   <select
@@ -1037,7 +1037,7 @@ const QuickAddModalContent: React.FC = () => {
 
                 {goalSyncMethod === 'daily_planner_name' && (
                   <div>
-                    <label className="block text-[11px] font-semibold text-indigo-300 mb-1">
+                    <label className="block text-[11px] font-semibold text-brand-300 mb-1">
                       Matching Daily Planner Task Name
                     </label>
                     <input
@@ -1064,7 +1064,7 @@ const QuickAddModalContent: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white"
+                  className="px-5 py-2 text-xs font-semibold rounded-xl bg-brand-600 hover:bg-brand-500 text-white"
                 >
                   Create Goal
                 </button>
@@ -1180,7 +1180,7 @@ const QuickAddModalContent: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white"
+                  className="px-5 py-2 text-xs font-semibold rounded-xl bg-brand-600 hover:bg-brand-500 text-white"
                 >
                   Record Session
                 </button>

@@ -1,668 +1,529 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Repeat,
-  Plus,
-  Flame,
-  Award,
-  Calendar,
-  Check,
-  Edit2,
-  Trash2,
-  ChevronLeft,
-  ChevronRight,
-  TrendingUp,
-  Tag,
-  Clock,
-  Sparkles,
-} from 'lucide-react';
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Plus } from 'lucide-react';
 import { useLifeOS } from '../context/LifeOSContext';
-import { Habit, HabitOccurrence, HabitOccurrenceStatus } from '../types';
-import {
-  calculateHabitCompletionRate,
-  calculateHabitStreak,
-  calculate7DayHabitConsistency,
-  isHabitScheduledOnDate,
-} from '../utils/rules';
-import {
-  addDays,
-  formatDateIso,
-  getTodayDateString,
-  parseDate,
-} from '../utils/dateUtils';
-import { ConfirmModal } from '../components/ConfirmModal';
-import { Habit7DayProgressBar } from '../components/Habit7DayProgressBar';
+import type { Habit, HabitOccurrence, HabitOccurrenceStatus } from '../types';
+import { calculateHabitStreak, isHabitScheduledOnDate } from '../utils/rules';
+import { addDays, formatDateIso, getTodayDateString, parseDate } from '../utils/dateUtils';
+import { occurrenceScore } from '../design/analytics';
+import { buildHabitStrip } from '../design/uiHelpers';
+import { SegmentedTabs } from '../design/SegmentedTabs';
+import { HabitConsistencyRow } from '../components/habits/HabitConsistencyRow';
+import { HabitDetailDrawer } from '../components/habits/HabitDetailDrawer';
+import { HabitFormSheet } from '../components/habits/HabitFormSheet';
+import { HabitDayDetailSheet } from '../components/habits/HabitDayDetailSheet';
+
+type WindowDays = '14' | '30' | '90';
+
+const WINDOW_TABS: Array<{ id: WindowDays; label: string }> = [
+  { id: '14', label: '14 days' },
+  { id: '30', label: '30 days' },
+  { id: '90', label: '90 days' },
+];
+
+function formatHabitTarget(habit: Habit): string | null {
+  if (habit.targetType === 'binary') return null;
+  const unit = habit.unitOfMeasurement || (habit.targetType === 'duration' ? 'min' : 'units');
+  return `${habit.targetQuantity} ${unit}`;
+}
 
 export const HabitsView: React.FC = React.memo(() => {
   const {
     habits,
     occurrences,
     categories,
-    selectedDate,
-    recordHabitOccurrence,
+    goals,
+    tasks,
+    scheduleBlocks,
+    timeSessions,
+    milestones,
+    settings,
+    addHabit,
     updateHabit,
-    deleteHabit,
-    setQuickAddOpen,
-    setQuickAddType,
+    recordHabitOccurrence,
   } = useLifeOS();
 
-  const [activeTab, setActiveTab] = useState<'matrix' | 'calendar' | 'list'>('matrix');
-  const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
-  const [deleteHabitId, setDeleteHabitId] = useState<string | null>(null);
-
-  // Selected date for detailed inspection
-  const [inspectDate, setInspectDate] = useState<string>(selectedDate);
-  useEffect(() => {
-    setInspectDate(selectedDate);
-  }, [selectedDate]);
-
-  // Occurrence quantity modal state
-  const [quantityModalHabit, setQuantityModalHabit] = useState<Habit | null>(null);
-  const [quantityModalDate, setQuantityModalDate] = useState<string>(selectedDate);
-  const [inputQuantity, setInputQuantity] = useState<number>(0);
-  const [inputDuration, setInputDuration] = useState<number>(0);
-  const [inputNotes, setInputNotes] = useState<string>('');
-
   const todayStr = getTodayDateString();
+  const [windowDays, setWindowDays] = useState<WindowDays>('30');
+  const [showArchived, setShowArchived] = useState(false);
 
-  // Past 14 days dates for the consistency matrix
-  const pastDays = useMemo(
+  // Sheet & drawer states
+  const [selectedHabitId, setSelectedHabitId] = useState<string | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingHabitId, setEditingHabitId] = useState<string | null>(null);
+  const [dayDetail, setDayDetail] = useState<{
+    habitId: string;
+    date: string;
+    mode: 'default' | 'skip';
+  } | null>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const prevDoneIdsRef = useRef<Set<string> | null>(null);
+  const [poppedHabitIds, setPoppedHabitIds] = useState<Set<string>>(() => new Set());
+
+  const activeHabits = useMemo(() => habits.filter((h) => !h.isArchived), [habits]);
+  const archivedHabits = useMemo(() => habits.filter((h) => h.isArchived), [habits]);
+  const visibleHabits = useMemo(
+    () => (showArchived ? [...activeHabits, ...archivedHabits] : activeHabits),
+    [activeHabits, archivedHabits, showArchived]
+  );
+
+  // Lookup map for quick occurrence retrieval
+  const occurrenceMap = useMemo(() => {
+    const map = new Map<string, HabitOccurrence>();
+    for (const occ of occurrences) {
+      map.set(`${occ.habitId}:${occ.date}`, occ);
+    }
+    return map;
+  }, [occurrences]);
+
+  // Today scheduled habits, streaks, and summary sentence
+  const { todayRows, summarySentence } = useMemo(() => {
+    const streakMap = new Map<string, ReturnType<typeof calculateHabitStreak>>();
+    let longestHabitName: string | null = null;
+    let longestStreakDays = 0;
+
+    for (const h of activeHabits) {
+      const s = calculateHabitStreak(h, occurrences, todayStr);
+      streakMap.set(h.id, s);
+      if (s.currentStreak > longestStreakDays) {
+        longestStreakDays = s.currentStreak;
+        longestHabitName = h.name;
+      }
+    }
+
+    const scheduledToday = activeHabits
+      .filter((h) => isHabitScheduledOnDate(h, todayStr))
+      .map((habit) => {
+        const occ = occurrenceMap.get(`${habit.id}:${todayStr}`);
+        const score = occurrenceScore(habit, occ);
+        const streak = streakMap.get(habit.id) ?? {
+          currentStreak: 0,
+          bestStreak: 0,
+          totalCompletions: 0,
+        };
+        return { habit, occ, score, streak };
+      });
+
+    const nonSkippedToday = scheduledToday.filter((r) => r.occ?.status !== 'skipped');
+    const completedToday = nonSkippedToday.filter((r) => r.occ?.status === 'completed').length;
+
+    let sentence: string;
+    if (activeHabits.length === 0) {
+      sentence = 'No habits yet. Start with one you can do daily.';
+    } else if (nonSkippedToday.length === 0) {
+      sentence =
+        scheduledToday.length > 0
+          ? 'All habits scheduled for today are skipped.'
+          : 'No habits are scheduled for today.';
+    } else {
+      const base = `You kept ${completedToday} of ${nonSkippedToday.length} ${
+        nonSkippedToday.length === 1 ? 'habit' : 'habits'
+      } today.`;
+      const streakPart =
+        longestHabitName && longestStreakDays > 0
+          ? ` The longest streak is ${longestHabitName} at ${longestStreakDays} ${
+              longestStreakDays === 1 ? 'day' : 'days'
+            }.`
+          : '';
+      sentence = `${base}${streakPart}`;
+    }
+
+    return { todayRows: scheduledToday, summarySentence: sentence };
+  }, [activeHabits, occurrences, occurrenceMap, todayStr]);
+
+  // Track habits that transition to completed after initial mount so .check-pop never fires on first paint.
+  useEffect(() => {
+    const currentDone = new Set<string>();
+    for (const r of todayRows) {
+      if (r.occ?.status === 'completed') currentDone.add(r.habit.id);
+    }
+    if (prevDoneIdsRef.current === null) {
+      prevDoneIdsRef.current = currentDone;
+      return;
+    }
+    const newlyDone: string[] = [];
+    for (const id of currentDone) {
+      if (!prevDoneIdsRef.current.has(id)) newlyDone.push(id);
+    }
+    prevDoneIdsRef.current = currentDone;
+    if (newlyDone.length > 0) {
+      setPoppedHabitIds((prev) => {
+        const next = new Set(prev);
+        for (const id of newlyDone) next.add(id);
+        return next;
+      });
+    } else {
+      setPoppedHabitIds((prev) => {
+        if (prev.size === 0) return prev;
+        let changed = false;
+        const next = new Set<string>();
+        for (const id of prev) {
+          if (currentDone.has(id)) next.add(id);
+          else changed = true;
+        }
+        return changed ? next : prev;
+      });
+    }
+  }, [todayRows]);
+
+  // Consistency rows computed once per [visibleHabits, occurrences, windowDays, todayStr]
+  const consistencyRows = useMemo(() => {
+    const count = Number(windowDays);
+    const startStr = formatDateIso(addDays(parseDate(todayStr), -(count - 1)));
+    return visibleHabits.map((habit) => ({
+      habit,
+      consistency: buildHabitStrip(habit, occurrences, startStr, todayStr, todayStr),
+    }));
+  }, [visibleHabits, occurrences, windowDays, todayStr]);
+
+  const selectedHabit = useMemo(
+    () => habits.find((h) => h.id === selectedHabitId) ?? null,
+    [habits, selectedHabitId]
+  );
+  const editingHabit = useMemo(
+    () => habits.find((h) => h.id === editingHabitId) ?? null,
+    [habits, editingHabitId]
+  );
+  const dayDetailHabit = useMemo(
+    () => (dayDetail ? habits.find((h) => h.id === dayDetail.habitId) ?? null : null),
+    [habits, dayDetail]
+  );
+  const dayDetailOccurrence = useMemo(
     () =>
-      Array.from({ length: 14 }, (_, i) => {
-        const d = addDays(parseDate(todayStr), -13 + i);
-        return formatDateIso(d);
-      }),
+      dayDetail
+        ? occurrenceMap.get(`${dayDetail.habitId}:${dayDetail.date}`)
+        : undefined,
+    [dayDetail, occurrenceMap]
+  );
+
+  const restoreFocus = useCallback(() => {
+    requestAnimationFrame(() => {
+      returnFocusRef.current?.focus();
+      returnFocusRef.current = null;
+    });
+  }, []);
+
+  const handleSelectHabit = useCallback((habit: Habit) => {
+    returnFocusRef.current = document.activeElement as HTMLElement | null;
+    setSelectedHabitId(habit.id);
+  }, []);
+
+  const handleSelectCell = useCallback((habit: Habit, date: string) => {
+    returnFocusRef.current = document.activeElement as HTMLElement | null;
+    setDayDetail({ habitId: habit.id, date, mode: 'default' });
+  }, []);
+
+  const handleOpenSkipToday = useCallback(
+    (habit: Habit) => {
+      returnFocusRef.current = document.activeElement as HTMLElement | null;
+      setDayDetail({ habitId: habit.id, date: todayStr, mode: 'skip' });
+    },
     [todayStr]
   );
 
-  // Memoize active habits, streak calculations, and 7-day consistency maps
-  const activeHabits = useMemo(() => habits.filter((h) => !h.isArchived), [habits]);
+  const handleTodayToggle = useCallback(
+    (habit: Habit, occ?: HabitOccurrence) => {
+      if (habit.targetType !== 'binary') {
+        returnFocusRef.current = document.activeElement as HTMLElement | null;
+        setDayDetail({ habitId: habit.id, date: todayStr, mode: 'default' });
+        return;
+      }
+      const isDone = occ?.status === 'completed';
+      const nextStatus: HabitOccurrenceStatus = isDone ? 'missed' : 'completed';
+      void recordHabitOccurrence(habit.id, todayStr, nextStatus, isDone ? 0 : 1, 0, occ?.notes);
+    },
+    [recordHabitOccurrence, todayStr]
+  );
 
-  const {
-    statsMap,
-    consistenciesMap,
-    avg7dConsistency,
-    activeStreaksCount,
-    longestCurrentStreak,
-    todayHabitRate,
-  } = useMemo(() => {
-    const sMap = new Map<
-      string,
-      { currentStreak: number; bestStreak: number; totalCompletions: number }
-    >();
-    let activeStreaks = 0;
-    let longestStreak = 0;
+  const handleSaveHabit = useCallback(
+    async (data: Omit<Habit, 'id' | 'createdAt' | 'updatedAt'>, editingId?: string) => {
+      if (editingId) {
+        await updateHabit(editingId, data);
+      } else {
+        await addHabit(data);
+      }
+    },
+    [addHabit, updateHabit]
+  );
 
-    for (const h of habits) {
-      const s = calculateHabitStreak(h, occurrences, todayStr);
-      sMap.set(h.id, s);
-      if (s.currentStreak > 0) activeStreaks++;
-      if (s.currentStreak > longestStreak) longestStreak = s.currentStreak;
-    }
+  const handleToggleArchive = useCallback(
+    async (habit: Habit) => {
+      await updateHabit(habit.id, { isArchived: !habit.isArchived });
+    },
+    [updateHabit]
+  );
 
-    const cMap = new Map<
-      string,
-      ReturnType<typeof calculate7DayHabitConsistency>
-    >();
-    let consistencySum = 0;
-    for (const h of activeHabits) {
-      const c = calculate7DayHabitConsistency(h, occurrences, todayStr);
-      cMap.set(h.id, c);
-      consistencySum += c.rate;
-    }
-
-    const avg7d = activeHabits.length > 0 ? Math.round(consistencySum / activeHabits.length) : 0;
-    const todayRate = calculateHabitCompletionRate(activeHabits, occurrences, todayStr);
-
-    return {
-      statsMap: sMap,
-      consistenciesMap: cMap,
-      avg7dConsistency: avg7d,
-      activeStreaksCount: activeStreaks,
-      longestCurrentStreak: longestStreak,
-      todayHabitRate: todayRate,
-    };
-  }, [habits, activeHabits, occurrences, todayStr]);
-
-  const handleOpenQuantityModal = (habit: Habit, date: string) => {
-    const existing = occurrences.find((o) => o.habitId === habit.id && o.date === date);
-    setQuantityModalHabit(habit);
-    setQuantityModalDate(date);
-    setInputQuantity(existing?.completedQuantity || habit.targetQuantity);
-    setInputDuration(existing?.completedDuration || (habit.targetType === 'duration' ? habit.targetQuantity : 0));
-    setInputNotes(existing?.notes || '');
-  };
-
-  const handleSaveQuantityOccurrence = async () => {
-    if (!quantityModalHabit) return;
-    const isFull = inputQuantity >= quantityModalHabit.targetQuantity;
-    const status: HabitOccurrenceStatus = isFull ? 'completed' : inputQuantity > 0 ? 'partial' : 'missed';
-
-    await recordHabitOccurrence(
-      quantityModalHabit.id,
-      quantityModalDate,
-      status,
-      inputQuantity,
-      inputDuration,
-      inputNotes
-    );
-    setQuantityModalHabit(null);
-  };
-
-  const handleDeleteHabit = async () => {
-    if (deleteHabitId) {
-      await deleteHabit(deleteHabitId);
-      setDeleteHabitId(null);
-    }
+  const handleOpenAdd = () => {
+    returnFocusRef.current = document.activeElement as HTMLElement | null;
+    setEditingHabitId(null);
+    setFormOpen(true);
   };
 
   return (
-    <div className="space-y-6 pb-12 animate-in fade-in duration-200">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-400">
-            <Repeat className="w-3.5 h-3.5" />
-            <span>Habit Consistency Engine</span>
-          </div>
-          <h1 className="text-2xl font-extrabold text-neutral-100 mt-0.5">Habit Tracker</h1>
-          <p className="text-xs text-neutral-400">
-            Build consistency, protect active streaks, and inspect multi-week progress.
-          </p>
+    <div className="max-w-5xl mx-auto space-y-8 pb-12">
+      {/* Header */}
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-line pb-5">
+        <div className="space-y-1">
+          <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">
+            Habits
+          </h1>
+          <p className="text-[15px] text-ink-soft">{summarySentence}</p>
         </div>
 
         <button
-          onClick={() => {
-            setQuickAddType('habit');
-            setQuickAddOpen(true);
-          }}
-          className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-sm shadow-indigo-950 transition-colors self-start sm:self-auto"
+          type="button"
+          onClick={handleOpenAdd}
+          className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-control bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium transition-colors self-start sm:self-auto shrink-0"
         >
           <Plus className="w-4 h-4" />
-          <span>New Habit</span>
+          <span>Add habit</span>
         </button>
-      </div>
+      </header>
 
-      {/* Habit Overview Metric Strip */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div className="p-4 rounded-xl bg-neutral-900/90 border border-neutral-800 space-y-1.5">
-          <div className="flex items-center justify-between text-neutral-400">
-            <span className="text-[10px] uppercase font-semibold tracking-wider">7-Day Consistency</span>
-            <TrendingUp className="w-4 h-4 text-emerald-400" />
-          </div>
-          <div className="text-xl font-extrabold text-neutral-100 flex items-baseline gap-1.5">
-            <span>{avg7dConsistency}%</span>
-            <span className="text-[10px] text-neutral-500 font-normal">avg past week</span>
-          </div>
-          <div className="h-1.5 w-full bg-neutral-800 rounded-full overflow-hidden">
-            <div
-              className={`h-full rounded-full ${
-                avg7dConsistency >= 80
-                  ? 'bg-emerald-500'
-                  : avg7dConsistency >= 50
-                  ? 'bg-sky-500'
-                  : 'bg-amber-500'
-              }`}
-              style={{ width: `${avg7dConsistency}%` }}
-            />
-          </div>
-        </div>
-
-        <div className="p-4 rounded-xl bg-neutral-900/90 border border-neutral-800 space-y-1.5">
-          <div className="flex items-center justify-between text-neutral-400">
-            <span className="text-[10px] uppercase font-semibold tracking-wider">Active Streaks</span>
-            <Flame className="w-4 h-4 text-amber-400" />
-          </div>
-          <div className="text-xl font-extrabold text-neutral-100 flex items-baseline gap-1.5">
-            <span>{activeStreaksCount}</span>
-            <span className="text-[10px] text-neutral-500 font-normal">/ {activeHabits.length} habits</span>
-          </div>
-          <p className="text-[10px] text-neutral-500">Consecutive scheduled completions</p>
-        </div>
-
-        <div className="p-4 rounded-xl bg-neutral-900/90 border border-neutral-800 space-y-1.5">
-          <div className="flex items-center justify-between text-neutral-400">
-            <span className="text-[10px] uppercase font-semibold tracking-wider">Longest Streak</span>
-            <Award className="w-4 h-4 text-indigo-400" />
-          </div>
-          <div className="text-xl font-extrabold text-amber-400 flex items-baseline gap-1">
-            <span>{longestCurrentStreak}</span>
-            <span className="text-xs text-neutral-400 font-normal">days active</span>
-          </div>
-          <p className="text-[10px] text-neutral-500">Peak active habit momentum</p>
-        </div>
-
-        <div className="p-4 rounded-xl bg-neutral-900/90 border border-neutral-800 space-y-1.5">
-          <div className="flex items-center justify-between text-neutral-400">
-            <span className="text-[10px] uppercase font-semibold tracking-wider">Today's Habits</span>
-            <Check className="w-4 h-4 text-teal-400" />
-          </div>
-          <div className="text-xl font-extrabold text-neutral-100 flex items-baseline gap-1.5">
-            <span>{todayHabitRate.completedCount}/{todayHabitRate.scheduledCount}</span>
-            <span className="text-[10px] text-neutral-500 font-normal">
-              {todayHabitRate.rate !== null ? `(${todayHabitRate.rate}%)` : '(none due)'}
-            </span>
-          </div>
-          <p className="text-[10px] text-neutral-500">Scheduled for today</p>
-        </div>
-      </div>
-
-      {/* View Mode Tabs */}
-      <div className="flex items-center justify-between border-b border-neutral-800 pb-2">
-        <div className="flex items-center gap-1 text-xs font-semibold">
+      {/* Empty state */}
+      {activeHabits.length === 0 && archivedHabits.length === 0 ? (
+        <section className="py-12 border-b border-line space-y-4">
+          <p className="text-[15px] text-ink-soft">
+            No habits yet. Start with one you can do daily.
+          </p>
           <button
-            onClick={() => setActiveTab('matrix')}
-            className={`px-3 py-1.5 rounded-xl transition-all ${
-              activeTab === 'matrix'
-                ? 'bg-neutral-800 text-white shadow-xs'
-                : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900'
-            }`}
+            type="button"
+            onClick={handleOpenAdd}
+            className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-control bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium transition-colors"
           >
-            Consistency Matrix (14 Days)
+            <Plus className="w-4 h-4" />
+            <span>Add habit</span>
           </button>
-          <button
-            onClick={() => setActiveTab('list')}
-            className={`px-3 py-1.5 rounded-xl transition-all ${
-              activeTab === 'list'
-                ? 'bg-neutral-800 text-white shadow-xs'
-                : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900'
-            }`}
-          >
-            Habit Cards & Streaks
-          </button>
-          <button
-            onClick={() => setActiveTab('calendar')}
-            className={`px-3 py-1.5 rounded-xl transition-all ${
-              activeTab === 'calendar'
-                ? 'bg-neutral-800 text-white shadow-xs'
-                : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900'
-            }`}
-          >
-            History Inspection
-          </button>
-        </div>
-      </div>
+        </section>
+      ) : (
+        <>
+          {/* Today strip */}
+          <section aria-labelledby="habits-today-heading" className="space-y-3">
+            <h2
+              id="habits-today-heading"
+              className="font-display text-lg font-semibold text-ink"
+            >
+              Today
+            </h2>
 
-      {/* VIEW: Consistency Matrix */}
-      {activeTab === 'matrix' && (
-        <div className="rounded-2xl bg-neutral-900/90 border border-neutral-800 p-5 space-y-4 overflow-x-auto">
-          <div className="flex items-center justify-between min-w-[700px]">
-            <div>
-              <h3 className="text-sm font-bold text-neutral-100">14-Day Consistency Matrix</h3>
-              <p className="text-xs text-neutral-400">Click any day node to toggle completion</p>
-            </div>
-            <div className="flex items-center gap-4 text-[11px] text-neutral-400">
-              <span className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-md bg-emerald-500 inline-block" /> Completed
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-md bg-amber-500/30 border border-amber-500/50 inline-block" /> Partial
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-md bg-neutral-800 border border-neutral-700 inline-block" /> Scheduled
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-md bg-neutral-950/40 inline-block opacity-40" /> Off Day
-              </span>
-            </div>
-          </div>
-
-          <div className="min-w-[700px] divide-y divide-neutral-800">
-            {/* Days header row */}
-            <div className="grid grid-cols-16 gap-1.5 pb-2 text-[11px] font-mono font-semibold text-neutral-400">
-              <div className="col-span-4 text-left">Habit</div>
-              {pastDays.map((dStr) => {
-                const isT = dStr === todayStr;
-                const d = parseDate(dStr);
-                const dayLetter = ['S', 'M', 'T', 'W', 'T', 'F', 'S'][d.getDay()];
-                return (
-                  <div
-                    key={dStr}
-                    className={`text-center py-1 rounded-md ${
-                      isT ? 'bg-indigo-600/20 text-indigo-400 font-bold' : ''
-                    }`}
-                  >
-                    <div>{dayLetter}</div>
-                    <div className="text-[10px] text-neutral-500">{d.getDate()}</div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Habit Rows */}
-            {activeHabits.map((habit) => {
-              const stats = statsMap.get(habit.id) || { currentStreak: 0, bestStreak: 0, totalCompletions: 0 };
-
-              return (
-                <div key={habit.id} className="grid grid-cols-16 gap-1.5 py-3 items-center group">
-                  <div className="col-span-4 pr-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-neutral-200 truncate">
-                        {habit.name}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] font-mono font-bold text-amber-400 flex items-center gap-0.5">
-                          <Flame className="w-3 h-3" /> {stats.currentStreak}d
-                        </span>
-                        {consistenciesMap.get(habit.id) && (
-                          <span
-                            className={`text-[9px] px-1.5 py-0.5 rounded-md font-bold ${
-                              consistenciesMap.get(habit.id)!.rate >= 80
-                                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                                : consistenciesMap.get(habit.id)!.rate >= 50
-                                ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30'
-                                : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
-                            }`}
-                            title={`7-Day consistency: ${consistenciesMap.get(habit.id)!.rate}%`}
-                          >
-                            7d: {consistenciesMap.get(habit.id)!.rate}%
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <span className="text-[10px] text-neutral-500">
-                      {habit.targetQuantity} {habit.unitOfMeasurement} ({habit.frequency})
-                    </span>
-                  </div>
-
-                  {pastDays.map((dStr) => {
-                    const scheduled = isHabitScheduledOnDate(habit, dStr);
-                    const occ = occurrences.find((o) => o.habitId === habit.id && o.date === dStr);
-                    const isDone = occ && occ.status === 'completed';
-                    const isPartial = occ && occ.status === 'partial';
-
-                    if (!scheduled) {
-                      return (
-                        <div
-                          key={dStr}
-                          className="h-8 rounded-lg bg-neutral-950/40 border border-neutral-900 flex items-center justify-center opacity-30"
-                          title="Not scheduled on this day"
-                        >
-                          <span className="text-[10px] text-neutral-600">-</span>
-                        </div>
-                      );
-                    }
-
-                    return (
-                      <button
-                        key={dStr}
-                        onClick={() => {
-                          if (habit.targetType !== 'binary') {
-                            setInspectDate(dStr);
-                            handleOpenQuantityModal(habit, dStr);
-                          } else {
-                            const nextStatus: HabitOccurrenceStatus = isDone ? 'missed' : 'completed';
-                            recordHabitOccurrence(habit.id, dStr, nextStatus, isDone ? 0 : 1);
-                          }
-                        }}
-                        className={`h-8 rounded-lg flex items-center justify-center border transition-all ${
-                          isDone
-                            ? 'bg-emerald-500 border-emerald-500 text-white shadow-xs'
-                            : isPartial
-                            ? 'bg-amber-500/20 border-amber-500/40 text-amber-400'
-                            : 'bg-neutral-850 border-neutral-750 hover:border-neutral-500 text-transparent'
-                        }`}
-                        title={`${dStr}: ${isDone ? 'Completed' : isPartial ? 'Partial' : 'Click to complete'}`}
-                      >
-                        {isDone && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                        {isPartial && <span className="text-[10px] font-bold">½</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* VIEW: Habit Cards & Detailed Streaks */}
-      {activeTab === 'list' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {activeHabits.map((habit) => {
-            const stats = statsMap.get(habit.id) || { currentStreak: 0, bestStreak: 0, totalCompletions: 0 };
-            const consistency = consistenciesMap.get(habit.id) || calculate7DayHabitConsistency(habit, occurrences, todayStr);
-            const todayOcc = occurrences.find((o) => o.habitId === habit.id && o.date === todayStr);
-            const isDoneToday = todayOcc?.status === 'completed';
-
-            return (
-              <div
-                key={habit.id}
-                className="p-5 rounded-2xl bg-neutral-900/90 border border-neutral-800 space-y-4 hover:border-neutral-700 transition-all flex flex-col justify-between"
-              >
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-                        {habit.category}
-                      </span>
-                      <h3 className="text-base font-bold text-neutral-100 mt-0.5">{habit.name}</h3>
-                      <div className="text-[11px] text-neutral-400 mt-0.5">
-                        Target: {habit.targetQuantity} {habit.unitOfMeasurement} • <span className="capitalize">{habit.frequency.replace('_', ' ')}</span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        onClick={() => setEditingHabit(habit)}
-                        className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800"
-                        title="Edit habit"
-                      >
-                        <Edit2 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => setDeleteHabitId(habit.id)}
-                        className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-400 hover:bg-neutral-800"
-                        title="Delete habit"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {habit.description && (
-                    <p className="text-xs text-neutral-400 leading-relaxed">{habit.description}</p>
-                  )}
-
-                  {/* Visual Streak Counter & 7-Day Consistency Progress Bar */}
-                  <Habit7DayProgressBar
-                    currentStreak={stats.currentStreak}
-                    bestStreak={stats.bestStreak}
-                    totalCompletions={stats.totalCompletions}
-                    consistency={consistency}
-                    todayStr={todayStr}
-                  />
-                </div>
-
-                {/* Bottom completion button */}
-                <button
-                  onClick={() => {
-                    if (habit.targetType !== 'binary') {
-                      setInspectDate(todayStr);
-                      handleOpenQuantityModal(habit, todayStr);
-                    } else {
-                      const next = isDoneToday ? 'missed' : 'completed';
-                      recordHabitOccurrence(habit.id, todayStr, next, isDoneToday ? 0 : 1);
-                    }
-                  }}
-                  className={`w-full py-2.5 rounded-xl font-semibold text-xs flex items-center justify-center gap-2 transition-all ${
-                    isDoneToday
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'bg-neutral-800 hover:bg-neutral-750 text-neutral-200 border border-neutral-700'
-                  }`}
-                >
-                  <Check className="w-4 h-4" />
-                  <span>{isDoneToday ? 'Completed Today' : 'Mark Completed Today'}</span>
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* VIEW: History Inspection */}
-      {activeTab === 'calendar' && (
-        <div className="p-6 rounded-2xl bg-neutral-900/90 border border-neutral-800 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-bold text-neutral-100">Historical Occurrence Inspector</h3>
-              <p className="text-xs text-neutral-400">
-                Inspect and modify past daily habit records without altering future routine rules.
+            {todayRows.length === 0 ? (
+              <p className="text-sm text-ink-soft py-4 border-y border-line">
+                No habits scheduled for today.
               </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <label className="text-xs text-neutral-400 font-medium">Select Date:</label>
-              <input
-                type="date"
-                value={inspectDate}
-                onChange={(e) => setInspectDate(e.target.value)}
-                className="px-3 py-1.5 rounded-xl bg-neutral-950 border border-neutral-800 text-xs text-neutral-200"
+            ) : (
+              <ul className="divide-y divide-line border-y border-line">
+                {todayRows.map(({ habit, occ, score, streak }) => {
+                  const isDone = occ?.status === 'completed';
+                  const isPartial = occ?.status === 'partial';
+                  const isSkipped = occ?.status === 'skipped';
+                  const targetText = formatHabitTarget(habit);
+                  const partialPct =
+                    isPartial && score !== null ? `${Math.round(score * 100)}%` : null;
+
+                  return (
+                    <li
+                      key={habit.id}
+                      className="py-2.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => handleTodayToggle(habit, occ)}
+                          aria-label={
+                            isDone
+                              ? `Mark ${habit.name} not done for today`
+                              : `Mark ${habit.name} done for today`
+                          }
+                          aria-pressed={isDone}
+                          className="min-w-[44px] min-h-[44px] -ml-1.5 flex items-center justify-center rounded-full shrink-0 group"
+                        >
+                          <span
+                            className={`w-7 h-7 rounded-full flex items-center justify-center border transition-colors ${
+                              isDone
+                                ? `bg-brand-600 border-brand-600 text-white${poppedHabitIds.has(habit.id) ? ' check-pop' : ''}`
+                                : isPartial
+                                ? 'bg-brand-950 border-brand-400 text-brand-400 text-[11px] font-semibold tnum'
+                                : isSkipped
+                                ? 'border-dashed border-ink-soft/60 text-ink-soft'
+                                : 'border-line group-hover:border-brand-400 text-transparent'
+                            }`}
+                          >
+                            {isDone ? (
+                              <Check className="w-4 h-4 stroke-[2.5]" />
+                            ) : isPartial ? (
+                              partialPct
+                            ) : isSkipped ? (
+                              <span className="text-[11px]">—</span>
+                            ) : (
+                              <Check className="w-4 h-4" />
+                            )}
+                          </span>
+                        </button>
+
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                            <button
+                              type="button"
+                              onClick={() => handleSelectHabit(habit)}
+                              className={`text-[15px] font-medium text-left hover:text-brand-400 transition-colors duration-200 truncate ${
+                                isDone
+                                  ? 'text-ink-soft line-through'
+                                  : isSkipped
+                                  ? 'text-ink-soft'
+                                  : 'text-ink'
+                              }`}
+                            >
+                              {habit.name}
+                            </button>
+                            {targetText && (
+                              <span className="text-xs text-ink-soft tnum">
+                                {isPartial && occ
+                                  ? `${
+                                      habit.targetType === 'duration'
+                                        ? occ.completedDuration || occ.completedQuantity
+                                        : occ.completedQuantity
+                                    } of ${targetText}`
+                                  : targetText}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-ink-soft tnum">
+                            {isSkipped
+                              ? `Skipped today${occ?.notes && occ.notes !== 'Skipped' ? ` · ${occ.notes}` : ''}`
+                              : streak.currentStreak > 0
+                              ? `${streak.currentStreak}-day streak`
+                              : 'No active streak'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {habit.targetType !== 'binary' && (
+                          <button
+                            type="button"
+                            onClick={() => handleSelectCell(habit, todayStr)}
+                            className="min-h-[36px] px-2.5 py-1 rounded-control text-xs font-medium text-ink-soft hover:text-ink hover:bg-rail transition-colors"
+                          >
+                            Log
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleOpenSkipToday(habit)}
+                          className="min-h-[36px] px-2.5 py-1 rounded-control text-xs font-medium text-ink-soft hover:text-ink hover:bg-rail transition-colors"
+                        >
+                          {isSkipped ? 'Edit skip' : 'Skip today'}
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          {/* Consistency rows */}
+          <section aria-labelledby="habits-consistency-heading" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <h2
+                  id="habits-consistency-heading"
+                  className="font-display text-lg font-semibold text-ink"
+                >
+                  Last {windowDays} days
+                </h2>
+                <p className="text-xs text-ink-soft">
+                  Select any cell to edit or backfill that day. Select a habit name for its year view.
+                </p>
+              </div>
+
+              <SegmentedTabs
+                items={WINDOW_TABS}
+                value={windowDays}
+                onChange={(next) => startTransition(() => setWindowDays(next))}
+                label="Consistency window"
+                idPrefix="habits-window"
               />
             </div>
-          </div>
 
-          <div className="space-y-3 pt-2">
-            {activeHabits.map((h) => {
-              const occ = occurrences.find((o) => o.habitId === h.id && o.date === inspectDate);
-              const scheduled = isHabitScheduledOnDate(h, inspectDate);
-              const isDone = occ?.status === 'completed';
-
-              return (
-                <div
-                  key={h.id}
-                  className="p-4 rounded-xl bg-neutral-950/70 border border-neutral-800 flex items-center justify-between gap-4"
-                >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-neutral-200">{h.name}</span>
-                      {!scheduled && (
-                        <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-neutral-900 text-neutral-500">
-                          Unscheduled Day
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[11px] text-neutral-400 mt-0.5">
-                      Target: {h.targetQuantity} {h.unitOfMeasurement}
-                      {occ && (
-                        <span className="text-indigo-400 ml-2">
-                          • Recorded: {occ.completedQuantity} {h.unitOfMeasurement}
-                          {occ.completedDuration > 0 && ` (${occ.completedDuration}m)`}
-                        </span>
-                      )}
-                    </div>
-                    {occ?.notes && (
-                      <p className="text-[11px] text-neutral-400 italic mt-1">Note: {occ.notes}</p>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => handleOpenQuantityModal(h, inspectDate)}
-                      className="px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-750 text-neutral-300 text-xs font-medium"
-                    >
-                      Update Record
-                    </button>
-                    <button
-                      onClick={() => {
-                        const next = isDone ? 'missed' : 'completed';
-                        recordHabitOccurrence(h.id, inspectDate, next, isDone ? 0 : h.targetQuantity);
-                      }}
-                      className={`w-8 h-8 rounded-lg flex items-center justify-center border transition-all ${
-                        isDone
-                          ? 'bg-emerald-500 border-emerald-500 text-white'
-                          : 'border-neutral-700 text-transparent hover:border-neutral-500'
-                      }`}
-                    >
-                      <Check className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Quantity / Duration Occurrence Modal */}
-      {quantityModalHabit && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
-          <div className="w-full max-w-md bg-neutral-900 border border-neutral-800 rounded-2xl p-6 shadow-2xl space-y-4">
-            <h3 className="text-base font-bold text-neutral-100">
-              Record Habit: {quantityModalHabit.name}
-            </h3>
-            <p className="text-xs text-neutral-400">Date: {quantityModalDate}</p>
-
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-neutral-300 mb-1">
-                  Completed Amount ({quantityModalHabit.unitOfMeasurement})
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  value={inputQuantity}
-                  onChange={(e) => setInputQuantity(Number(e.target.value))}
-                  className="w-full px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
-                />
-              </div>
-
-              {quantityModalHabit.targetType === 'duration' && (
-                <div>
-                  <label className="block text-xs font-semibold text-neutral-300 mb-1">
-                    Duration in Minutes
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={inputDuration}
-                    onChange={(e) => setInputDuration(Number(e.target.value))}
-                    className="w-full px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
+            <div className="divide-y divide-line border-y border-line">
+              {consistencyRows.map(({ habit, consistency }) => (
+                  <HabitConsistencyRow
+                    key={habit.id}
+                    habit={habit}
+                    consistency={consistency}
+                    today={todayStr}
+                    onSelectHabit={handleSelectHabit}
+                    onSelectCell={handleSelectCell}
                   />
-                </div>
+                )
               )}
+            </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-neutral-300 mb-1">
-                  Daily Habit Notes (Optional)
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Completed chapters 4 and 5"
-                  value={inputNotes}
-                  onChange={(e) => setInputNotes(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs"
-                />
+            {archivedHabits.length > 0 && (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowArchived((v) => !v)}
+                  className="text-xs font-medium text-ink-soft hover:text-ink transition-colors"
+                >
+                  {showArchived
+                    ? 'Hide archived habits'
+                    : `Show archived habits (${archivedHabits.length})`}
+                </button>
               </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setQuantityModalHabit(null)}
-                className="px-4 py-2 text-xs font-medium rounded-xl border border-neutral-700 bg-neutral-800 text-neutral-300 hover:bg-neutral-750"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveQuantityOccurrence}
-                className="px-5 py-2 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white"
-              >
-                Save Record
-              </button>
-            </div>
-          </div>
-        </div>
+            )}
+          </section>
+        </>
       )}
 
-      {/* Delete Confirmation Modal */}
-      <ConfirmModal
-        isOpen={!!deleteHabitId}
-        title="Delete Habit"
-        message="Are you sure you want to remove this habit? Historical completion records will remain preserved in your analytics history."
-        confirmLabel="Delete Habit"
-        isDestructive
-        onConfirm={handleDeleteHabit}
-        onCancel={() => setDeleteHabitId(null)}
+      {/* Habit Detail Drawer */}
+      <HabitDetailDrawer
+        habit={selectedHabit}
+        today={todayStr}
+        weekStartDay={settings.weekStartDay}
+        occurrences={occurrences}
+        goals={goals}
+        tasks={tasks}
+        scheduleBlocks={scheduleBlocks}
+        timeSessions={timeSessions}
+        milestones={milestones}
+        onClose={() => {
+          setSelectedHabitId(null);
+          restoreFocus();
+        }}
+        onEdit={(habit) => {
+          setSelectedHabitId(null);
+          setEditingHabitId(habit.id);
+          setFormOpen(true);
+        }}
+        onToggleArchive={(habit) => void handleToggleArchive(habit)}
+      />
+
+      {/* Simplified Create / Edit Sheet */}
+      <HabitFormSheet
+        open={formOpen}
+        editingHabit={editingHabit}
+        categories={categories}
+        goals={goals}
+        onSave={handleSaveHabit}
+        onClose={() => {
+          setFormOpen(false);
+          setEditingHabitId(null);
+          restoreFocus();
+        }}
+      />
+
+      {/* Day Detail Sheet (backfill / edit / skip) */}
+      <HabitDayDetailSheet
+        habit={dayDetailHabit}
+        date={dayDetail?.date ?? null}
+        occurrence={dayDetailOccurrence}
+        initialMode={dayDetail?.mode ?? 'default'}
+        onSave={recordHabitOccurrence}
+        onClose={() => {
+          setDayDetail(null);
+          restoreFocus();
+        }}
       />
     </div>
   );

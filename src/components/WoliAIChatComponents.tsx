@@ -24,16 +24,16 @@ import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 import { ThinkingMode } from '../services/woliAIEngine';
 
 const VIEW_LABELS: Record<string, string> = {
-  dashboard: 'Dashboard',
-  planner: 'Daily Planner',
+  dashboard: 'Today',
+  planner: 'Plan',
   tasks: 'Tasks',
   habits: 'Habits',
-  timer: 'Time Tracker',
+  timer: 'Time log',
   goals: 'Goals',
   calendar: 'Calendar',
-  analytics: 'Analytics',
-  history: 'History & Reviews',
-  settings: 'Settings',
+  analytics: 'Progress',
+  history: 'Reviews',
+  settings: 'Settings & backup',
 };
 
 interface AIMessageBubbleProps {
@@ -68,7 +68,7 @@ export const AIMessageBubble: React.FC<AIMessageBubbleProps> = React.memo(
               ? 'bg-neutral-800 text-neutral-200 border border-neutral-700'
               : message.isError
                 ? 'bg-rose-600/20 text-rose-400 border border-rose-500/40'
-                : 'bg-indigo-600 text-white'
+                : 'bg-brand-600 text-white'
           }`}
         >
           {isUser ? (
@@ -90,7 +90,7 @@ export const AIMessageBubble: React.FC<AIMessageBubbleProps> = React.memo(
                 className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-neutral-400 hover:text-neutral-200 transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-1.5 font-medium">
-                  <Sparkles className="w-3 h-3 text-indigo-400" />
+                  <Sparkles className="w-3 h-3 text-brand-400" />
                   <span>
                     Agent executed {message.agentSteps.length}{' '}
                     {message.agentSteps.length === 1 ? 'tool step' : 'tool steps'}
@@ -122,7 +122,7 @@ export const AIMessageBubble: React.FC<AIMessageBubbleProps> = React.memo(
           <div
             className={`${compact ? 'p-3 text-xs' : 'p-3.5 text-xs sm:text-sm'} rounded-2xl leading-relaxed ${
               isUser
-                ? 'bg-indigo-600 text-white rounded-tr-xs'
+                ? 'bg-brand-600 text-white rounded-tr-xs'
                 : message.isError
                   ? 'bg-rose-950/40 border border-rose-500/40 text-rose-200 rounded-tl-xs'
                   : 'bg-neutral-900 border border-neutral-800 text-neutral-200 rounded-tl-xs'
@@ -175,7 +175,7 @@ export const AIMessageBubble: React.FC<AIMessageBubbleProps> = React.memo(
                         <button
                           type="button"
                           onClick={() => onNavigateView(act.targetView!)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-300 text-[10px] font-medium border border-indigo-500/30 transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-brand-600/20 hover:bg-brand-600/35 text-brand-300 text-[10px] font-medium border border-brand-500/30 transition-colors cursor-pointer"
                           title={`Open ${VIEW_LABELS[act.targetView]}`}
                         >
                           <span>{VIEW_LABELS[act.targetView]}</span>
@@ -204,7 +204,7 @@ export const AIMessageBubble: React.FC<AIMessageBubbleProps> = React.memo(
 
             <div
               className={`text-[10px] mt-1.5 flex items-center gap-2 ${
-                isUser ? 'text-indigo-200 justify-end' : 'text-neutral-500 justify-between'
+                isUser ? 'text-brand-200 justify-end' : 'text-neutral-500 justify-between'
               }`}
             >
               <span>{message.timestamp}</span>
@@ -217,12 +217,12 @@ export const AIMessageBubble: React.FC<AIMessageBubbleProps> = React.memo(
           {/* Suggested Follow-up Prompts (shown on latest assistant message only to keep UI crisp) */}
           {!isUser && isLastAssistant && message.suggestedActions && message.suggestedActions.length > 0 && (
             <div className="flex flex-wrap gap-1.5 pt-0.5">
-              {message.suggestedActions.map((actionText, idx) => (
+              {message.suggestedActions.map((actionText) => (
                 <button
-                  key={idx}
+                  key={actionText}
                   type="button"
                   onClick={() => onSendSuggestion(actionText)}
-                  className="text-[11px] px-2.5 py-1 rounded-lg bg-neutral-900 hover:bg-indigo-950/60 hover:border-indigo-500/40 hover:text-indigo-300 text-neutral-300 border border-neutral-800 transition-colors cursor-pointer text-left"
+                  className="text-[11px] px-2.5 py-1 rounded-lg bg-neutral-900 hover:bg-brand-950/60 hover:border-brand-500/40 hover:text-brand-300 text-neutral-300 border border-neutral-800 transition-colors cursor-pointer text-left"
                 >
                   {actionText}
                 </button>
@@ -246,12 +246,12 @@ export const AILiveProgress: React.FC<AILiveProgressProps> = React.memo(({ steps
   return (
     <div className="flex gap-2.5 mr-auto max-w-[92%]">
       <div
-        className={`${compact ? 'w-6 h-6' : 'w-7 h-7'} rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0 mt-0.5`}
+        className={`${compact ? 'w-6 h-6' : 'w-7 h-7'} rounded-lg bg-brand-600 text-white flex items-center justify-center shrink-0 mt-0.5`}
       >
         <Loader2 className={`${compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} animate-spin`} />
       </div>
-      <div className="p-3 rounded-2xl rounded-tl-xs bg-neutral-900 border border-indigo-500/30 text-xs text-neutral-300 space-y-2 min-w-[200px]">
-        <div className="flex items-center gap-2 text-indigo-300 font-medium">
+      <div className="p-3 rounded-2xl rounded-tl-xs bg-neutral-900 border border-brand-500/30 text-xs text-neutral-300 space-y-2 min-w-[200px]">
+        <div className="flex items-center gap-2 text-brand-300 font-medium">
           <Sparkles className="w-3.5 h-3.5 shrink-0" />
           <span>{steps.length > 0 ? 'Executing workspace actions...' : 'Gemini 4 is analyzing your workspace...'}</span>
         </div>
@@ -260,7 +260,7 @@ export const AILiveProgress: React.FC<AILiveProgressProps> = React.memo(({ steps
             {steps.map((st) => (
               <div key={st.id} className="flex items-center gap-1.5 text-[11px]">
                 {st.status === 'running' ? (
-                  <Loader2 className="w-3 h-3 text-indigo-400 animate-spin shrink-0" />
+                  <Loader2 className="w-3 h-3 text-brand-400 animate-spin shrink-0" />
                 ) : st.status === 'error' ? (
                   <AlertTriangle className="w-3 h-3 text-rose-400 shrink-0" />
                 ) : (
@@ -373,7 +373,7 @@ export const AIComposer: React.FC<AIComposerProps> = React.memo(
         )}
 
         {speechStatus === 'listening' && (
-          <div className="px-3 py-1.5 rounded-xl bg-indigo-950/80 border border-indigo-500/40 flex items-center justify-between gap-2 text-[11px] text-indigo-200">
+          <div className="px-3 py-1.5 rounded-xl bg-brand-950/80 border border-brand-500/40 flex items-center justify-between gap-2 text-[11px] text-brand-200">
             <div className="flex items-center gap-2 min-w-0">
               <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
               <span className="truncate">
@@ -398,7 +398,7 @@ export const AIComposer: React.FC<AIComposerProps> = React.memo(
         )}
 
         <div
-          className={`${compact ? 'p-2' : 'p-2.5'} rounded-2xl bg-neutral-950 border border-neutral-800 focus-within:border-indigo-500/70 transition-colors`}
+          className={`${compact ? 'p-2' : 'p-2.5'} rounded-2xl bg-neutral-950 border border-neutral-800 focus-within:border-brand-500/70 transition-colors`}
         >
           <textarea
             ref={textareaRef}
@@ -436,7 +436,7 @@ export const AIComposer: React.FC<AIComposerProps> = React.memo(
                     title={m.title}
                     className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-medium transition-colors cursor-pointer ${
                       active
-                        ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/40'
+                        ? 'bg-brand-600/20 text-brand-300 border border-brand-500/40'
                         : 'text-neutral-500 hover:text-neutral-300 hover:bg-neutral-900 border border-transparent'
                     }`}
                   >
@@ -460,7 +460,7 @@ export const AIComposer: React.FC<AIComposerProps> = React.memo(
                   title={isListening ? 'Stop voice input' : 'Speak voice command'}
                   aria-label="Microphone Voice Command"
                 >
-                  {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4 text-indigo-400" />}
+                  {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4 text-brand-400" />}
                 </button>
               )}
 
@@ -480,7 +480,7 @@ export const AIComposer: React.FC<AIComposerProps> = React.memo(
                   type="button"
                   onClick={handleSubmit}
                   disabled={!inputText.trim()}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:hover:bg-indigo-600 text-white text-xs font-medium transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 disabled:opacity-40 disabled:hover:bg-brand-600 text-white text-xs font-medium transition-colors cursor-pointer"
                   title="Send message (Enter)"
                   aria-label="Send message"
                 >

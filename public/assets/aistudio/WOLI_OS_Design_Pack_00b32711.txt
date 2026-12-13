@@ -1,0 +1,2158 @@
+WOLI OS design pack
+
+This pack holds the design brief, the animation rules and every reference source file as plain text. The source files are included as text because .css, .ts and .tsx attachments were not detected by Google AI Studio.
+
+## Instructions for the model
+1. Read PART 1 to PART 3 completely before changing any UI.
+2. PART 4 contains source files. Each one starts with a header line (three equals signs, the word FILE, the file path, three equals signs) and ends with a line (three equals signs, the words END FILE, three equals signs). Create each file at that exact path, using exactly the text between those two lines. Do not include the two marker lines, and do not reformat, rename or "improve" the code. The plain-text version of this pack is the exact copy; if the PDF text ever looks wrapped or garbled, ask me for the .txt.
+3. For src/index.css, replace the whole file with the provided text.
+4. Add the dependency "motion" if it is missing (imports come from "motion/react"). Add "@fontsource-variable/instrument-sans" and "@fontsource-variable/bricolage-grotesque" and import both at the top of src/main.tsx before "./index.css".
+5. Wrap the app root once in <MotionConfig reducedMotion="user"> from "motion/react".
+6. Run: npm run lint, then npx --yes tsx --test src/design/*.test.ts (21 tests must pass), then npm run build. Report real results only.
+7. Do not change application logic, data or the database. Wire the animations as described in PART 2.
+
+
+==============================================================================
+PART 1: DESIGN BRIEF
+==============================================================================
+
+# Design brief: WOLI OS
+
+## Subject, audience, job
+- **Subject:** a personal work-life operating system: plan the day, track habits and goals, review the month and the year.
+- **Audience:** one person, daily, mostly on a laptop, sometimes on a phone. A student/knowledge worker who wants calm and clarity, not a dashboard to admire.
+- **Primary job:** answer "what now?" in under two seconds and "am I on track?" in under ten.
+
+## Concept: a tide chart for your days
+Time here behaves like a tide: it comes in at a steady rate and what you do fills it. That gives
+two visual devices that carry real information, and everything else stays out of their way.
+
+1. **Day Ribbon**: today as one horizontal strip from your day start to day end. Planned blocks are
+   outlines, finished work is filled, a thin marker shows now.
+2. **Tide cells**: a small square whose water level (fill from the bottom) is the share of that day's
+   plan that got done. A month is a grid of them; a year is 12 rows of them; a habit is a row of them.
+   Same shape on every screen, so people learn it once.
+3. **Waterline with a pace tick**: goal progress as a bar with a thin mark showing where you should be by today.
+
+## Palette (named, with hex)
+| Name | Light | Dark | Role |
+|---|---|---|---|
+| Sea-glass paper (canvas) | `#edf3f2` | `#0a1416` | page background |
+| Panel | `#fafcfb` | `#132226` | sheets, the one raised panel |
+| Ink | `#11262a` | `#eaf2f3` | headings, key numbers |
+| Tide teal (brand) | `#0e797f` (white text on `brand-600 #0f7f86`) | `#55bcc6` | actions, now, water level |
+| Moss | `#267b4d` | `#5cc98d` | done, ahead |
+| Marigold | `#9c5e00` | `#f2b84b` | habits, streaks, caution |
+| Open water | `#1d6eb6` | `#6bb6f2` | time and schedule |
+| Iris | `#6a45c8` | `#a58bf0` | goals |
+| Madder | `#c23852` | `#f07a8e` | overdue, needs attention |
+
+One hue per kind of work: teal action, moss done, marigold habit, water time, iris goal, madder slipped.
+Full scales and the light/dark flip are in `resources/design-tokens.css`.
+
+## Type
+- **Instrument Sans Variable**: all UI text. 15 px body / 1.5, 13 px secondary, 12 px minimum.
+- **Bricolage Grotesque Variable**: page titles and the few big numbers. Titles 28/34 px, hero numbers 44 px, section headings 18 px.
+- Numerals: `tabular-nums` (class `tnum`) wherever numbers line up.
+- Line length under 70 characters in prose. Sentence case everywhere. Weight 500 for emphasis, 600 for headings; avoid 700+.
+- Do not put one word of a heading in a different colour or italic.
+
+## Shape, space, depth
+- Radii: 6 (chips, cells), 10 (controls, rows), 16 (panels, sheets). Nothing else.
+- Spacing on a 4 px base: 4, 8, 12, 16, 24, 32, 48.
+- Depth: borders and background steps, not shadows. A soft shadow only on sheets and the single raised panel.
+- Lists: rows separated by hairlines, not boxed individually. Cards only where content is a self-contained object (a goal, a habit).
+
+## Information architecture (11 destinations become 6)
+| Now | Section | Contains (old view ids kept) |
+|---|---|---|
+| Dashboard | **Today** `#/today` | `dashboard` |
+| Daily Planner, Calendar, Time Tracker | **Plan** `#/plan`, `#/plan/calendar`, `#/plan/time` | `planner`, `calendar`, `timer` |
+| Tasks | **Tasks** `#/tasks` | `tasks` |
+| Habits | **Habits** `#/habits` | `habits` |
+| Goals | **Goals** `#/goals` | `goals` |
+| Analytics, History & Reviews | **Progress** `#/progress`, `#/progress/reviews` | `analytics`, `history` |
+| WOLI AI, Data & Settings | footer of the rail: **Assistant**, **Settings & backup** | `assistant`, `settings` |
+
+Desktop: left rail (collapsible to icons). Phone: bottom tab bar with the six sections; Assistant and
+Settings in the top bar. The running timer shows as one chip in the header on every screen.
+
+## Layout sketches (left-aligned, one main column plus one quiet side column)
+
+**Today**
+```
+Saturday, 12 December                                   [ Quick add ]
+You have finished 2 of 5 tasks and 3 of 4 habits, and tracked 2 h 10 m.
+
+06 ─────────┬──────────┬────────────┬───────────── 23      <- Day Ribbon
+            |▓▓▓▓▓▓▓▓▓▓|░░░░░░░░░░░░|  now
+┌─ Now ───────────────────────────┐   Catch up (3)
+│ Deep work: architecture   11:00 │   Review graph notes        [Move][Done]
+│ 1 h 15 m tracked   [Pause][Stop]│   Gym session (Thu)         [Move][Drop]
+└─────────────────────────────────┘
+Next: Reading, 14:00                  Goals this month
+Tasks due today                       DSA practice  ▬▬▬▬▬|▬▬  On track
+ ○ Write report            High       Fitness       ▬▬▬|▬▬▬▬  A little behind
+ ○ Reply to Sam
+Habits today
+ ● Workout     5-day streak
+ ○ Read 15 pages
+```
+
+**Goals (ladder)**
+```
+Year    Finish my degree project        ▬▬▬▬▬▬|▬▬  62%   On track
+ └ Month  Ship v1 by 30 Dec             ▬▬▬▬|▬▬▬▬  41%   A little behind
+    └ Week  Write tests                 ▬▬▬▬▬▬▬▬▬  Done
+```
+
+**Progress, month**
+```
+[ Month | Year ]   < November 2026 >
+Your best days were Tuesdays. Habit consistency is up 8 points on October.
+ M  T  W  T  F  S  S       Tasks 74%   Habits 81%   Tracked 48 h   Average day 68%
+ ▒  ▓  ▓  ▒  ░  ·  ·       Habit rows (tide strips), goals moved, how often you rescheduled and why
+```
+
+## Motion plan
+- **One arrival:** on Today the Day Ribbon segments draw in left to right (about 0.5 s, staggered 55 ms).
+- **Answers to actions:** checking a task or habit (pop on the checkbox, then the row collapses out); sheets rise 24 px with a fade; tab pill slides between tabs; progress bars and tide cells ease to their new level (0.5-0.7 s); a moved item shows a toast with Undo.
+- **Never:** looping decoration, hover lift on every card, staggered fade-up on every section, parallax.
+- Easing `cubic-bezier(0.22, 0.9, 0.3, 1)`; durations 140 / 220 / 450 ms. Reduced motion collapses all of it.
+
+## Choices made after reviewing the first instinct
+- A row of four equal KPI cards with coloured top borders: **replaced** by one sentence plus the Day Ribbon, because the cards ranked nothing.
+- Tracked-out all-caps labels above every heading: **removed**; headings stand on their own.
+- "Productivity Cockpit", "Deterministic Productivity Insights": **renamed** in plain words (see copy guide).
+- Indigo and violet gradients: **dropped**; one teal brand and a hue per kind of work.
+- Same rounded box with the same shadow for everything: **replaced** by a three-step radius scale, hairline lists and one raised panel.
+- Kept Instrument Sans and Bricolage Grotesque after review: both are variable, bundle offline through `@fontsource-variable`, and Bricolage's width and optical-size axes give the headings character without a decorative face.
+
+
+==============================================================================
+PART 2: ANIMATION WIRING AND SMOOTHNESS RULES
+==============================================================================
+
+# Animation wiring and smoothness rules
+
+Where every animation lives, and the rules that keep the app smooth. The motion system itself is in
+src/index.css (the design tokens file: keyframes, .view-enter, .pop-in, .sheet-in, .check-pop, .live-dot, .ribbon-seg,
+and the [data-ready] mount-fill rules), src/design/motion.ts (easing, springs, sheet/row variants) and src/design/useReady.ts.
+Durations: 140 / 220 / 450 ms. Motion answers an action or marks one arrival; nothing loops except .live-dot.
+
+## Where each animation goes
+1. Screen change: wrap the active view in a div with key = section id + tab id and className "view-enter". No exit animation (it adds delay).
+2. Navigation active state (rail and bottom bar): a pill that slides between items using motion.span with layoutId "nav-pill" and spring.snappy. Every tab group (Plan tabs, Progress tabs, filter tabs) gets the same sliding pill with its own layoutId.
+3. Task and habit checks: when an item becomes completed, its check icon plays .check-pop and the title fades to struck-through with transition-colors duration-200. Play only on a change after mount (keep the previous value in a ref), never on first render.
+4. Rows that leave a list (completed from a "due today" list, dropped, moved, deleted): wrap the list in AnimatePresence with initial={false} and render rows as motion.li with variants rowExit (initial, animate, exit) and stable id keys. Rows must not animate on page load.
+5. Modals, sheets, drawers: AnimatePresence with scrimVariants for the scrim and sheetVariants for the panel (drawers slide 24 px on X with the same tween). Menus, popovers and dropdowns use the .pop-in class. Esc and scrim click close; focus returns to the trigger.
+6. Toasts (including "Moved to ... Undo"): enter from 12 px below with a fade, leave with a 160 ms fade, via AnimatePresence.
+7. Progress bars (goals, habits, analytics, waterlines): set style --w to the percentage (for example '--w': pct + '%') instead of an inline width, and put data-ready={ready} (from useReady()) on the nearest parent. Bars fill from 0 on mount and ease to new values afterwards.
+8. Tide cells (month grid, year strip, habit rows): the grid container gets data-ready={ready}; each cell sets --level (0 to 1) and --i (its index; in the year strip use monthIndex * 3 + dayIndex / 8). Remove any inline transition on cells.
+9. Day Ribbon on Today: each segment has className "ribbon-seg" and style --i = its index, keyed by block id, so it draws in once per mount and does not replay on data refresh. The now marker dot uses .live-dot.
+10. Buttons, links, rows: replace every transition-all with transition-colors duration-150 (or transition-transform / transition-opacity where that is what changes). Hover changes colour or background only: no lift, no scale, no shadow growth on cards.
+11. Planner drag, if it exists: the dragged block follows the pointer with transform only; on drop it settles into the snapped slot with spring.snappy.
+12. Lazy-loaded views: a skeleton fallback with the same header height and two blocks, shown only after 120 ms so it never flashes.
+Do not add count-up numbers, looping decoration, staggered fade-ups on every section, parallax, or bounce beyond .check-pop.
+
+## Smoothness rules
+A. Animate only transform and opacity (plus colour). No animating width, height, top, left or box-shadow on lists. The single-element waterline width is the only exception.
+B. Remove backdrop-blur from the header, rail, tab bar, floating assistant and scrims (use solid surface colours). Remove infinite animate-pulse, animate-ping and animate-bounce. Keep animate-spin only on real loading spinners.
+C. Rendering: React.memo the row, cell and card components; stable keys everywhere (never index or Math.random); derived lists in useMemo; wrap tab, filter and view switches in startTransition; use useDeferredValue for the search box and for period changes in Progress; no useLifeOS() inside leaf components; the 1-second timer tick lives only in a small leaf component.
+D. Lists over 40 rows (Tasks, History, day lists): each row wrapper gets content-visibility: auto and contain-intrinsic-size: auto 56px.
+E. Layout stability: scrollbar-gutter: stable on the main scroll container; reserved heights for lazy views and images; no layout shift when data loads.
+F. Lazy-load the heavy views (React.lazy + Suspense) and prefetch the next likely view with import() on nav hover and focus. Keep them in the service-worker precache.
+G. will-change: transform only on the dragged block and the now marker, and only while they move.
+H. Passive scroll/touch listeners; no getBoundingClientRect or other layout reads in render or scroll handlers; ResizeObserver instead of resize polling.
+I. Confirm the stability fix still holds: idle with no timer, the provider re-renders 0 times per second; with a timer, only the timer leaf re-renders. If not, fix that first (refreshAll must keep array identity when nothing changed).
+
+## Proving it
+Load src/dev/motionProbe.ts from main.tsx only when the URL has ?probe, open the app with ?probe=1 and read the console table.
+Targets: avgFps at least 55, p95FrameMs at most 24, maxLongTaskMs at most 100, layoutShift at most 0.05.
+
+
+==============================================================================
+PART 3: COPY GUIDE
+==============================================================================
+
+# Copy guide
+
+## Voice
+Plain verbs, sentence case, active voice. Say what happens: "Move", not "Submit". The same action keeps the same name
+in the button, the toast and the empty state ("Move" then "Moved to Tue 15 Dec."). Errors say what happened and what to
+do, in the interface's voice, without apologising. Empty screens invite the next action.
+
+## Renames
+| Today | Use |
+|---|---|
+| Dashboard / Productivity Cockpit | Today (the date is the page title) |
+| Deterministic Productivity Insights | What stands out |
+| Goal Intelligence & Performance Analysis | (remove the eyebrow) |
+| Goal Management | Goals |
+| Tasks & Actions | Tasks |
+| Habit Tracker | Habits |
+| 14-Day Consistency Matrix | Last 30 days |
+| Historical Occurrence Inspector | Day detail |
+| Productivity Analytics | Progress |
+| Category Allocation | Where your time went |
+| Goal Completion & Progress Intelligence | Goals this month |
+| Reviews & Reflections / History & Reviews | Reviews |
+| Calendar & History | Calendar |
+| Data & Settings | Settings & backup |
+| Local-First DB card | "Saved on this device" (in Settings & backup) |
+| WOLI OS PRO | WOLI OS |
+| Quick Add | Add |
+| Track Time | Start timer |
+| Log Time | Log time |
+| Daily Review | Review today |
+
+## Pace words (goals)
+Ahead of plan, On track, A little behind, Needs attention, Done. Always shown as text next to the colour.
+
+## Examples
+- Empty tasks: "Nothing due today." Button: "Add task".
+- Empty habits: "No habits yet. Start with one you can do daily." Button: "Add habit".
+- Caught up: "You're caught up."
+- Move rejected: "That time overlaps Deep work (09:00 to 10:30). Pick another time or day."
+- No free slot: "No free 90-minute slot on that day. Try another day."
+- Toast: "Moved to Tue 15 Dec." with Undo.
+- Not enough data: "Not enough days yet to compare with last month."
+- Backup restore warning: "This replaces everything on this device. Download a backup first."
+
+
+==============================================================================
+PART 4: SOURCE FILES (create each file exactly as written)
+==============================================================================
+
+=== FILE: src/index.css ===
+/* ==========================================================================
+   WOLI OS design tokens (Tailwind v4)  ->  paste over the top of src/index.css
+   --------------------------------------------------------------------------
+   Identity: "a tide chart for your days".
+   Sea-glass paper by day, night-water ink by night. One brand hue (tide teal)
+   for action and "now". One hue per KIND of work, so colour tells you what you
+   are looking at:
+
+     brand   tide teal   -> actions, focus, now, water level
+     emerald moss        -> done, on track
+     amber   marigold    -> habits, streaks, caution
+     sky     open water  -> time and schedule
+     violet  iris        -> goals
+     rose    madder      -> overdue, needs attention
+
+   COMPATIBILITY RULE: the old code uses bg-neutral-900, text-neutral-100, etc.
+   The neutral scale is SEMANTIC: it runs dark->light in dark mode and
+   light->dark in light mode, so existing components never need dark: variants.
+   New code should prefer the named aliases (bg-surface, text-ink, border-line).
+
+   The old `indigo-*` classes are replaced by `brand-*` (see prompt P1 codemod).
+   ========================================================================== */
+
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Instrument Sans Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", "Instrument Sans Variable", ui-sans-serif, system-ui, sans-serif;
+
+  /* Radii: three steps only. Hierarchy, not one radius on everything. */
+  --radius-chip: 6px;
+  --radius-control: 10px;
+  --radius-panel: 16px;
+
+  /* Semantic neutral scale (values flip per theme, see below) */
+  --color-neutral-950: var(--neutral-950);
+  --color-neutral-925: var(--neutral-925);
+  --color-neutral-900: var(--neutral-900);
+  --color-neutral-850: var(--neutral-850);
+  --color-neutral-800: var(--neutral-800);
+  --color-neutral-750: var(--neutral-750);
+  --color-neutral-700: var(--neutral-700);
+  --color-neutral-600: var(--neutral-600);
+  --color-neutral-500: var(--neutral-500);
+  --color-neutral-400: var(--neutral-400);
+  --color-neutral-300: var(--neutral-300);
+  --color-neutral-200: var(--neutral-200);
+  --color-neutral-100: var(--neutral-100);
+  --color-neutral-50: var(--neutral-50);
+
+  /* Named aliases for NEW code */
+  --color-canvas: var(--neutral-950);   /* page background */
+  --color-rail: var(--neutral-925);     /* sidebar, wells */
+  --color-surface: var(--neutral-900);  /* panels, sheets, modals */
+  --color-line: var(--neutral-800);     /* borders, dividers */
+  --color-ink: var(--neutral-100);      /* headings, key numbers */
+  --color-ink-body: var(--neutral-300); /* body copy */
+  --color-ink-soft: var(--neutral-400); /* secondary text (AA on canvas + surface) */
+  --color-water: var(--brand-400);      /* fill level in tide cells / waterlines */
+  --color-water-soft: var(--brand-950);
+
+  /* Brand: tide teal. 300/400/900/950 flip with theme; 50-200 and 500-800 fixed. */
+  --color-brand-50: #e8f6f7;
+  --color-brand-100: #c6e8eb;
+  --color-brand-200: #97d3d9;
+  --color-brand-300: var(--brand-300);
+  --color-brand-400: var(--brand-400);
+  --color-brand-500: #129aa3;
+  --color-brand-600: #0f7f86;   /* white text on this = 4.8:1 */
+  --color-brand-700: #0c6770;
+  --color-brand-800: #0a525a;
+  --color-brand-900: var(--brand-900);
+  --color-brand-950: var(--brand-950);
+
+  --color-emerald-950: var(--emerald-950);
+  --color-emerald-400: var(--emerald-400);
+  --color-emerald-300: var(--emerald-300);
+  --color-amber-950: var(--amber-950);
+  --color-amber-400: var(--amber-400);
+  --color-amber-300: var(--amber-300);
+  --color-rose-950: var(--rose-950);
+  --color-rose-400: var(--rose-400);
+  --color-rose-300: var(--rose-300);
+  --color-sky-950: var(--sky-950);
+  --color-sky-400: var(--sky-400);
+  --color-sky-300: var(--sky-300);
+  --color-violet-950: var(--violet-950);
+  --color-violet-400: var(--violet-400);
+  --color-violet-300: var(--violet-300);
+
+  --ease-out-soft: cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+
+/* ---------- Light: sea-glass chart paper ---------- */
+:root,
+html.light,
+html:not(.dark),
+[data-theme="light"] {
+  color-scheme: light;
+  --neutral-950: #edf3f2;
+  --neutral-925: #e5edeb;
+  --neutral-900: #fafcfb;
+  --neutral-850: #e2ebe9;
+  --neutral-800: #d2deda;
+  --neutral-750: #c2d1cd;
+  --neutral-700: #adbebb;
+  --neutral-600: #8aa09c;
+  --neutral-500: #657f7a;
+  --neutral-400: #475f5c;
+  --neutral-300: #32484a;
+  --neutral-200: #1f3437;
+  --neutral-100: #11262a;
+  --neutral-50: #081719;
+
+  --brand-300: #0b6770;
+  --brand-400: #0e797f;
+  --brand-900: #cfeaed;
+  --brand-950: #e6f5f6;
+
+  --emerald-950: #e6f4ec; --emerald-400: #267b4d; --emerald-300: #1d6c42;
+  --amber-950: #fff4dc;   --amber-400: #9c5e00;   --amber-300: #854d00;
+  --rose-950: #fdecef;    --rose-400: #c23852;    --rose-300: #a02a41;
+  --sky-950: #e7f1fb;     --sky-400: #1d6eb6;     --sky-300: #15558f;
+  --violet-950: #efe9fb;  --violet-400: #6a45c8;  --violet-300: #5331a6;
+
+  --card-shadow: 0 1px 0 rgb(17 38 42 / 0.04), 0 10px 26px -18px rgb(17 38 42 / 0.28);
+}
+
+/* ---------- Dark: night-water ink ---------- */
+html.dark,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --neutral-950: #0a1416;
+  --neutral-925: #0e1a1d;
+  --neutral-900: #132226;
+  --neutral-850: #192b30;
+  --neutral-800: #213539;
+  --neutral-750: #2b4146;
+  --neutral-700: #38525a;
+  --neutral-600: #4e6a70;
+  --neutral-500: #6c8a90;
+  --neutral-400: #94adb1;
+  --neutral-300: #b9cccf;
+  --neutral-200: #d5e2e4;
+  --neutral-100: #eaf2f3;
+  --neutral-50: #f6fbfb;
+
+  --brand-300: #8fd6dc;
+  --brand-400: #55bcc6;
+  --brand-900: #0e4a52;
+  --brand-950: #0b2a30;
+
+  --emerald-950: #0c2a1b; --emerald-400: #5cc98d; --emerald-300: #8fddb0;
+  --amber-950: #3a2705;   --amber-400: #f2b84b;   --amber-300: #f7ce7a;
+  --rose-950: #3b0f19;    --rose-400: #f07a8e;    --rose-300: #f7a3b1;
+  --sky-950: #0b2740;     --sky-400: #6bb6f2;     --sky-300: #9bcef7;
+  --violet-950: #1f1540;  --violet-400: #a58bf0;  --violet-300: #c4b3f6;
+
+  --card-shadow: none;
+}
+
+/* ---------- Base ---------- */
+html {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+body {
+  background: var(--color-neutral-950);
+  color: var(--color-neutral-300);
+}
+h1, h2, h3 {
+  font-family: var(--font-display);
+  letter-spacing: -0.018em;
+  font-variation-settings: "opsz" 48;
+  color: var(--color-neutral-100);
+}
+::selection { background: var(--color-brand-600); color: #fff; }
+:focus-visible { outline: 2px solid var(--color-brand-400); outline-offset: 2px; border-radius: 6px; }
+input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offset: 0; }
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* ---------- Surfaces (opt-in classes, no global selector hacks) ---------- */
+@layer components {
+  .surface {
+    background: var(--color-neutral-900);
+    border: 1px solid var(--color-neutral-800);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--card-shadow);
+  }
+  .surface-flat {
+    background: var(--color-neutral-900);
+    border: 1px solid var(--color-neutral-800);
+    border-radius: var(--radius-control);
+  }
+
+  /* Tide cell: a square whose WATER LEVEL (bottom-up fill) encodes 0..1 */
+  .tide-cell {
+    position: relative;
+    overflow: hidden;
+    border-radius: 4px;
+    background: var(--color-neutral-850);
+    outline-offset: 2px;
+  }
+  .tide-cell__water {
+    position: absolute;
+    inset: 0;
+    background: var(--color-water);
+  }
+  .tide-cell[data-future="true"] { background: transparent; box-shadow: inset 0 0 0 1px var(--color-neutral-800); }
+  .tide-cell[data-today="true"] { box-shadow: 0 0 0 2px var(--color-neutral-100); }
+  .tide-cell[data-empty="true"] { background: var(--color-neutral-900); box-shadow: inset 0 0 0 1px var(--color-neutral-800); }
+
+  /* Waterline: progress bar with a pace tick */
+  .waterline { position: relative; height: 8px; border-radius: 999px; background: var(--color-neutral-850); }
+  .waterline__fill { position: absolute; inset: 0 auto 0 0; border-radius: inherit; }
+  .waterline__pace { position: absolute; top: -3px; bottom: -3px; width: 2px; border-radius: 2px; background: var(--color-neutral-100); opacity: 0.55; }
+}
+
+/* ---------- Scrollbars ---------- */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--color-neutral-750); border-radius: 9999px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--color-neutral-600); background-clip: padding-box; border: 2px solid transparent; }
+
+/* ---------- Motion ----------
+   Principle: motion answers an action (open, check, move) or marks ONE arrival.
+   Nothing loops except the live-timer dot. Animate transform and opacity only.
+   Mount-fill: a parent carries data-ready="false" on first paint and "true" one
+   frame later (useReady in src/design/useReady.ts), so bars and tide cells fill
+   in once on mount and ease to new values afterwards. */
+@keyframes wolin-fade  { from { opacity: 0 } to { opacity: 1 } }
+@keyframes wolin-rise  { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
+@keyframes wolin-pop   { from { opacity: 0; transform: scale(.96) translateY(-4px) } to { opacity: 1; transform: none } }
+@keyframes wolin-sheet { from { opacity: 0; transform: translateY(24px) } to { opacity: 1; transform: none } }
+@keyframes wolin-slide-left { from { transform: translateX(-100%) } to { transform: none } }
+@keyframes wolin-check { 0% { transform: scale(.6) } 55% { transform: scale(1.18) } 100% { transform: scale(1) } }
+@keyframes wolin-live  { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
+@keyframes wolin-draw  { from { transform: scaleX(0) } to { transform: scaleX(1) } }
+
+/* Legacy utility names used across the existing app */
+.animate-in { animation: wolin-fade 180ms var(--ease-out-soft) both; }
+.fade-in { animation-name: wolin-fade; }
+.slide-in-from-bottom { animation-name: wolin-sheet; }
+.slide-in-from-left { animation-name: wolin-slide-left; }
+
+.view-enter { animation: wolin-rise 220ms var(--ease-out-soft) both; }
+.pop-in     { animation: wolin-pop 160ms var(--ease-out-soft) both; transform-origin: top right; }
+.sheet-in   { animation: wolin-sheet 220ms var(--ease-out-soft) both; }
+.check-pop  { animation: wolin-check 280ms var(--ease-out-soft) both; }
+.live-dot   { animation: wolin-live 1.6s ease-in-out infinite; }
+
+/* The ONE orchestrated moment: the Day Ribbon segments draw in once per Today load. */
+.ribbon-seg { transform-origin: left center; animation: wolin-draw 520ms var(--ease-out-soft) both; animation-delay: calc(var(--i, 0) * 55ms + 120ms); }
+
+.tide-cell__water {
+  transform-origin: bottom;
+  transform: scaleY(var(--level, 0));
+  transition: transform 520ms var(--ease-out-soft);
+  transition-delay: calc(min(var(--i, 0), 45) * 9ms);
+}
+[data-ready="false"] .tide-cell__water { transform: scaleY(0); transition-delay: 0ms; }
+.waterline__fill { width: var(--w, 0%); transition: width 700ms var(--ease-out-soft), background-color 300ms ease; }
+[data-ready="false"] .waterline__fill { width: 0; }
+.bar-fill { transition: width 700ms var(--ease-out-soft), background-color 300ms ease; }
+
+button, [role="button"], a { -webkit-tap-highlight-color: transparent; }
+button:active:not(:disabled) { transform: translateY(.5px); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: .01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+=== END FILE ===
+
+=== FILE: src/design/motion.ts ===
+import type { Transition, Variants } from 'motion/react';
+
+/**
+ * Motion vocabulary for WOLI OS (library: `motion/react`, already installed).
+ * Rules:
+ *  - Motion answers an action (open, check, move, reschedule) or marks ONE arrival.
+ *  - Wrap the app once in <MotionConfig reducedMotion="user"> so users who ask
+ *    for less motion get it everywhere.
+ *  - Never animate layout of big lists on every data refresh.
+ */
+export const EASE_OUT_SOFT = [0.22, 0.9, 0.3, 1] as const;
+
+export const duration = { fast: 0.14, base: 0.22, slow: 0.45 } as const;
+
+export const spring = {
+  snappy: { type: 'spring', stiffness: 520, damping: 34, mass: 0.8 } satisfies Transition,
+  soft: { type: 'spring', stiffness: 260, damping: 28 } satisfies Transition,
+} as const;
+
+export const tween = {
+  base: { duration: duration.base, ease: EASE_OUT_SOFT } satisfies Transition,
+  slow: { duration: duration.slow, ease: EASE_OUT_SOFT } satisfies Transition,
+} as const;
+
+/** Bottom sheet / dialog */
+export const sheetVariants: Variants = {
+  hidden: { opacity: 0, y: 24 },
+  visible: { opacity: 1, y: 0, transition: tween.base },
+  exit: { opacity: 0, y: 16, transition: { duration: duration.fast } },
+};
+
+export const scrimVariants: Variants = {
+  hidden: { opacity: 0 },
+  visible: { opacity: 1, transition: { duration: duration.base } },
+  exit: { opacity: 0, transition: { duration: duration.fast } },
+};
+
+/** A list row leaving because the user completed/moved it: collapse, don't vanish. */
+export const rowExit: Variants = {
+  initial: { opacity: 0, height: 0 },
+  animate: { opacity: 1, height: 'auto', transition: tween.base },
+  exit: { opacity: 0, height: 0, transition: { duration: duration.base, ease: EASE_OUT_SOFT } },
+};
+
+/** Stagger helper for the single page-load moment (Today screen only). */
+export const staggerDelay = (index: number, step = 0.055, base = 0.12) => base + index * step;
+=== END FILE ===
+
+=== FILE: src/design/useReady.ts ===
+import { useEffect, useState } from 'react';
+
+/** false on the first paint, true one frame later. Lets CSS transitions run on mount. */
+export function useReady() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let id2 = 0;
+    const id1 = requestAnimationFrame(() => {
+      id2 = requestAnimationFrame(() => setReady(true));
+    });
+    return () => {
+      cancelAnimationFrame(id1);
+      cancelAnimationFrame(id2);
+    };
+  }, []);
+  return ready;
+}
+=== END FILE ===
+
+=== FILE: src/design/hashRoute.ts ===
+import { useCallback, useSyncExternalStore } from 'react';
+import type { ViewType } from '../components/AppSidebar';
+
+/**
+ * Hash routing for WOLI OS. Goals:
+ *  - A reload (or a shared link) lands on the same screen.
+ *  - 6 simple destinations; old ViewType ids keep working (AI assistant, tests).
+ *  - URL shape is easy to read:  #/plan/calendar?date=2026-12-12
+ *
+ *   #/today                    -> dashboard
+ *   #/plan  #/plan/calendar  #/plan/time      -> planner | calendar | timer
+ *   #/tasks  #/habits  #/goals
+ *   #/progress  #/progress/reviews            -> analytics | history
+ *   #/settings  #/assistant
+ */
+export type SectionId = 'today' | 'plan' | 'tasks' | 'habits' | 'goals' | 'progress' | 'settings' | 'assistant';
+
+export interface Route {
+  section: SectionId;
+  tab?: string;
+  date?: string; // YYYY-MM-DD
+}
+
+interface SectionDef {
+  id: SectionId;
+  label: string;
+  defaultView: ViewType;
+  tabs: { id: string; label: string; view: ViewType }[];
+}
+
+export const SECTIONS: readonly SectionDef[] = [
+  { id: 'today', label: 'Today', defaultView: 'dashboard', tabs: [] },
+  {
+    id: 'plan',
+    label: 'Plan',
+    defaultView: 'planner',
+    tabs: [
+      { id: 'day', label: 'Day', view: 'planner' },
+      { id: 'calendar', label: 'Calendar', view: 'calendar' },
+      { id: 'time', label: 'Time log', view: 'timer' },
+    ],
+  },
+  { id: 'tasks', label: 'Tasks', defaultView: 'tasks', tabs: [] },
+  { id: 'habits', label: 'Habits', defaultView: 'habits', tabs: [] },
+  { id: 'goals', label: 'Goals', defaultView: 'goals', tabs: [] },
+  {
+    id: 'progress',
+    label: 'Progress',
+    defaultView: 'analytics',
+    tabs: [
+      { id: 'overview', label: 'Overview', view: 'analytics' },
+      { id: 'reviews', label: 'Reviews', view: 'history' },
+    ],
+  },
+  { id: 'settings', label: 'Settings & backup', defaultView: 'settings', tabs: [] },
+  { id: 'assistant', label: 'Assistant', defaultView: 'assistant', tabs: [] },
+];
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DEFAULT_ROUTE: Route = { section: 'today' };
+
+export function parseHash(hash: string): Route {
+  const raw = hash.replace(/^#\/?/, '');
+  const [path, query = ''] = raw.split('?');
+  const [sectionRaw, tabRaw] = path.split('/').filter(Boolean);
+  const def = SECTIONS.find((s) => s.id === sectionRaw);
+  if (!def) return { ...DEFAULT_ROUTE };
+
+  const route: Route = { section: def.id };
+  if (tabRaw && def.tabs.some((t) => t.id === tabRaw)) route.tab = tabRaw;
+  const date = new URLSearchParams(query).get('date');
+  if (date && DATE_RE.test(date)) route.date = date;
+  return route;
+}
+
+export function formatHash(route: Route): string {
+  const def = SECTIONS.find((s) => s.id === route.section);
+  const tab = def && route.tab && def.tabs.some((t) => t.id === route.tab) ? `/${route.tab}` : '';
+  const query = route.date && DATE_RE.test(route.date) ? `?date=${route.date}` : '';
+  return `#/${route.section}${tab}${query}`;
+}
+
+export function routeToView(route: Route): ViewType {
+  const def = SECTIONS.find((s) => s.id === route.section) ?? SECTIONS[0];
+  const tab = def.tabs.find((t) => t.id === route.tab);
+  return tab ? tab.view : def.defaultView;
+}
+
+export function viewToRoute(view: ViewType): Route {
+  for (const s of SECTIONS) {
+    const tab = s.tabs.find((t) => t.view === view);
+    if (tab) return { section: s.id, tab: tab.id };
+    if (s.defaultView === view) return { section: s.id };
+  }
+  return { ...DEFAULT_ROUTE };
+}
+
+function subscribe(callback: () => void) {
+  window.addEventListener('hashchange', callback);
+  return () => window.removeEventListener('hashchange', callback);
+}
+const getSnapshot = () => window.location.hash;
+const getServerSnapshot = () => '';
+
+/**
+ * Returns the current route and a navigate() that accepts either a Route or a
+ * legacy ViewType (so existing `onNavigate(view)` props keep working).
+ * Tip: memoise with useCallback; `navigate` identity is stable.
+ */
+export function useHashRoute() {
+  const hash = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const route = parseHash(hash);
+
+  const navigate = useCallback((target: Route | ViewType, opts: { replace?: boolean } = {}) => {
+    const next = typeof target === 'string' ? viewToRoute(target) : target;
+    const nextHash = formatHash(next);
+    if (nextHash === window.location.hash) return;
+    if (opts.replace) {
+      window.history.replaceState(null, '', nextHash);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    } else {
+      window.location.hash = nextHash;
+    }
+  }, []);
+
+  return { route, view: routeToView(route), navigate };
+}
+=== END FILE ===
+
+=== FILE: src/design/reschedule.ts ===
+import type { Priority, ScheduleBlock, Task } from '../types';
+import { addDays, calculateScheduleDuration, checkTimeOverlap, minutesToTime, parseDate, formatDateIso, timeToMinutes } from '../utils/dateUtils';
+
+/**
+ * Rescheduling rules for WOLI OS. Pure functions: they return PATCHES that the
+ * UI applies through the existing context actions (updateTask,
+ * updateScheduleBlock). Nothing here touches the database.
+ *
+ * Data change needed (non-indexed, so NO Dexie version bump):
+ *   Task.rescheduleHistory?: RescheduleEntry[]
+ *   ScheduleBlock.rescheduleHistory?: RescheduleEntry[]
+ */
+export type RescheduleReason = 'no_time' | 'blocked' | 'low_energy' | 'priority_changed' | 'other';
+
+export const RESCHEDULE_REASONS: readonly { id: RescheduleReason; label: string }[] = [
+  { id: 'no_time', label: 'Ran out of time' },
+  { id: 'blocked', label: 'Waiting on something' },
+  { id: 'low_energy', label: 'Low energy' },
+  { id: 'priority_changed', label: 'Priorities changed' },
+  { id: 'other', label: 'Something else' },
+];
+
+export interface RescheduleEntry {
+  from?: string; // YYYY-MM-DD
+  to: string; // YYYY-MM-DD
+  reason?: RescheduleReason;
+  at: string; // ISO timestamp
+}
+export interface WithHistory {
+  rescheduleHistory?: RescheduleEntry[];
+}
+
+export const reasonLabel = (r?: RescheduleReason) => RESCHEDULE_REASONS.find((x) => x.id === r)?.label;
+
+/* ------------------------------ quick targets ------------------------------ */
+
+export interface QuickTarget {
+  id: 'tomorrow' | 'weekend' | 'next_week';
+  date: string; // YYYY-MM-DD. The UI renders the label from the date ("Sat, 19 Dec")
+}
+
+/** Dates are unique: if two shortcuts land on the same day, the earlier one wins. */
+export function quickTargets(today: string, weekStartDay: 0 | 1 = 1): QuickTarget[] {
+  const base = parseDate(today);
+  const dow = base.getDay();
+  const until = (target: number) => ((target - dow + 7) % 7) || 7; // strictly after today
+  const at = (n: number) => formatDateIso(addDays(base, n));
+
+  const all: QuickTarget[] = [
+    { id: 'tomorrow', date: at(1) },
+    { id: 'weekend', date: at(until(6)) },
+    { id: 'next_week', date: at(until(weekStartDay)) },
+  ];
+  const seen = new Set<string>();
+  return all.filter((t) => (seen.has(t.date) ? false : (seen.add(t.date), true)));
+}
+
+/* -------------------------------- catch-up -------------------------------- */
+
+const PRIORITY_RANK: Record<Priority, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
+
+export const isOpenTask = (t: Pick<Task, 'status'>) => !['completed', 'cancelled', 'skipped'].includes(t.status);
+
+export function isTaskOverdue(task: Task, today: string): boolean {
+  return Boolean(task.dueDate) && (task.dueDate as string) < today && isOpenTask(task);
+}
+
+export interface CatchUpItem {
+  kind: 'task' | 'block';
+  id: string;
+  title: string;
+  date: string;
+  daysLate: number;
+  priority: Priority;
+  durationMin: number;
+}
+
+const daysBetween = (a: string, b: string) => Math.round((parseDate(b).getTime() - parseDate(a).getTime()) / 86_400_000);
+
+/**
+ * Things that slipped: overdue tasks plus past planner blocks that never got
+ * done. A block that links to an overdue task replaces that task in the list
+ * (one row per piece of work). Sorted: priority, then oldest first.
+ */
+export function getCatchUpItems(args: {
+  tasks: Task[];
+  scheduleBlocks: ScheduleBlock[];
+  today: string;
+  lookbackDays?: number;
+}): CatchUpItem[] {
+  const { tasks, scheduleBlocks, today, lookbackDays = 7 } = args;
+  const earliest = formatDateIso(addDays(parseDate(today), -lookbackDays));
+  const taskById = new Map(tasks.map((t) => [t.id, t]));
+
+  const blockItems: CatchUpItem[] = scheduleBlocks
+    .filter((b) => b.date < today && b.date >= earliest && (b.status === 'scheduled' || b.status === 'in_progress'))
+    .filter((b) => {
+      const linked = b.linkedTaskId ? taskById.get(b.linkedTaskId) : undefined;
+      return !linked || isOpenTask(linked); // stale block of a finished task is not "slipped"
+    })
+    .map((b) => ({
+      kind: 'block' as const,
+      id: b.id,
+      title: b.title,
+      date: b.date,
+      daysLate: daysBetween(b.date, today),
+      priority: b.priority,
+      durationMin: b.plannedDuration,
+    }));
+
+  const coveredTaskIds = new Set(scheduleBlocks.filter((b) => blockItems.some((i) => i.id === b.id) && b.linkedTaskId).map((b) => b.linkedTaskId as string));
+
+  const taskItems: CatchUpItem[] = tasks
+    .filter((t) => isTaskOverdue(t, today) && !coveredTaskIds.has(t.id))
+    .map((t) => ({
+      kind: 'task' as const,
+      id: t.id,
+      title: t.title,
+      date: t.dueDate as string,
+      daysLate: daysBetween(t.dueDate as string, today),
+      priority: t.priority,
+      durationMin: t.estimatedDuration,
+    }));
+
+  return [...blockItems, ...taskItems].sort(
+    (a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || b.daysLate - a.daysLate,
+  );
+}
+
+/* ------------------------------- free slots ------------------------------- */
+
+const occupies = (b: ScheduleBlock) => b.status !== 'cancelled' && b.status !== 'skipped';
+
+/**
+ * First free slot on `date`, scanning forward in `stepMin` steps. Cancelled and
+ * skipped blocks do not occupy time. Overnight spill from the previous day is
+ * not considered (documented limitation).
+ */
+export function findFreeSlot(opts: {
+  blocks: ScheduleBlock[];
+  date: string;
+  durationMin: number;
+  dayStartHour: number;
+  dayEndHour: number;
+  notBeforeTime?: string;
+  ignoreBlockId?: string;
+  stepMin?: number;
+}): { startTime: string; endTime: string } | null {
+  const { blocks, date, durationMin, dayStartHour, dayEndHour, ignoreBlockId, stepMin = 15 } = opts;
+  const dayStart = dayStartHour * 60;
+  const dayEnd = dayEndHour * 60;
+  if (durationMin <= 0 || durationMin > dayEnd - dayStart) return null;
+
+  const floor = Math.max(dayStart, opts.notBeforeTime ? timeToMinutes(opts.notBeforeTime) : dayStart);
+  const first = Math.ceil(floor / stepMin) * stepMin;
+  const sameDay = blocks.filter((b) => b.date === date && b.id !== ignoreBlockId && occupies(b));
+
+  for (let start = first; start + durationMin <= dayEnd; start += stepMin) {
+    const s = minutesToTime(start);
+    const e = minutesToTime(start + durationMin);
+    const clash = sameDay.some((b) => checkTimeOverlap(s, e, b.startTime, b.endTime, false, b.endsNextDay));
+    if (!clash) return { startTime: s, endTime: e };
+  }
+  return null;
+}
+
+/* -------------------------------- planning -------------------------------- */
+
+export function planTaskReschedule(
+  task: Task & WithHistory,
+  toDate: string,
+  reason: RescheduleReason | undefined,
+  nowIso: string,
+): Partial<Task> & { rescheduleHistory: RescheduleEntry[] } {
+  const entry: RescheduleEntry = { from: task.dueDate, to: toDate, reason, at: nowIso };
+  return {
+    dueDate: toDate,
+    delayReason: reasonLabel(reason) ?? task.delayReason,
+    rescheduleHistory: [...(task.rescheduleHistory ?? []), entry],
+  };
+}
+
+export type BlockPlan =
+  | { ok: true; startTime: string; endTime: string; patch: Partial<ScheduleBlock> & { rescheduleHistory: RescheduleEntry[] } }
+  | { ok: false; error: string };
+
+export function planBlockReschedule(args: {
+  block: ScheduleBlock & WithHistory;
+  toDate: string;
+  toStartTime?: string; // when omitted the first free slot is used
+  blocks: ScheduleBlock[];
+  dayStartHour: number;
+  dayEndHour: number;
+  reason?: RescheduleReason;
+  nowIso: string;
+}): BlockPlan {
+  const { block, toDate, toStartTime, blocks, dayStartHour, dayEndHour, reason, nowIso } = args;
+
+  if (block.status === 'completed') return { ok: false, error: 'Finished blocks stay where they happened.' };
+  if (block.status === 'cancelled') return { ok: false, error: 'Cancelled blocks cannot be moved.' };
+  if (block.endsNextDay) return { ok: false, error: 'Overnight blocks need to be edited by hand.' };
+
+  const duration = Math.max(15, block.plannedDuration || calculateScheduleDuration(block.startTime, block.endTime, false));
+  let startTime: string;
+  let endTime: string;
+
+  if (toStartTime) {
+    const startMin = timeToMinutes(toStartTime);
+    if (startMin + duration > 24 * 60) return { ok: false, error: 'That start time would run past midnight.' };
+    startTime = minutesToTime(startMin);
+    endTime = minutesToTime(startMin + duration);
+    const clash = blocks.find(
+      (b) => b.id !== block.id && b.date === toDate && occupies(b) && checkTimeOverlap(startTime, endTime, b.startTime, b.endTime, false, b.endsNextDay),
+    );
+    if (clash) return { ok: false, error: `Overlaps "${clash.title}" (${clash.startTime}–${clash.endTime}).` };
+  } else {
+    const slot =
+      findFreeSlot({ blocks, date: toDate, durationMin: duration, dayStartHour, dayEndHour, notBeforeTime: block.startTime, ignoreBlockId: block.id }) ??
+      findFreeSlot({ blocks, date: toDate, durationMin: duration, dayStartHour, dayEndHour, ignoreBlockId: block.id });
+    if (!slot) return { ok: false, error: `No free ${duration}-minute slot on that day.` };
+    ({ startTime, endTime } = slot);
+  }
+
+  if (toDate === block.date && startTime === block.startTime) return { ok: false, error: 'That is where it already is.' };
+
+  const entry: RescheduleEntry = { from: block.date, to: toDate, reason, at: nowIso };
+  return {
+    ok: true,
+    startTime,
+    endTime,
+    patch: {
+      date: toDate,
+      startTime,
+      endTime,
+      endsNextDay: false,
+      endDate: undefined,
+      status: 'scheduled',
+      rescheduleHistory: [...(block.rescheduleHistory ?? []), entry],
+    },
+  };
+}
+
+export interface CarryOverResult {
+  moved: { blockId: string; startTime: string; endTime: string; patch: Partial<ScheduleBlock> & { rescheduleHistory: RescheduleEntry[] } }[];
+  unplaced: { blockId: string; error: string }[];
+}
+
+/** "Move everything that slipped onto <toDate>", one block after another, no overlaps. */
+export function planCarryOver(args: {
+  blocksToMove: (ScheduleBlock & WithHistory)[];
+  allBlocks: ScheduleBlock[];
+  toDate: string;
+  dayStartHour: number;
+  dayEndHour: number;
+  reason?: RescheduleReason;
+  nowIso: string;
+}): CarryOverResult {
+  const { blocksToMove, allBlocks, toDate, dayStartHour, dayEndHour, reason, nowIso } = args;
+  const result: CarryOverResult = { moved: [], unplaced: [] };
+  let working = [...allBlocks];
+
+  const ordered = [...blocksToMove].sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
+  for (const block of ordered) {
+    const plan = planBlockReschedule({ block, toDate, blocks: working, dayStartHour, dayEndHour, reason, nowIso });
+    if (!plan.ok) {
+      result.unplaced.push({ blockId: block.id, error: plan.error });
+      continue;
+    }
+    result.moved.push({ blockId: block.id, startTime: plan.startTime, endTime: plan.endTime, patch: plan.patch });
+    working = working.map((b) => (b.id === block.id ? { ...b, ...plan.patch } : b));
+  }
+  return result;
+}
+
+export const countReschedules = (item: WithHistory) => item.rescheduleHistory?.length ?? 0;
+=== END FILE ===
+
+=== FILE: src/design/analytics.ts ===
+import type { Habit, HabitOccurrence, ScheduleBlock, Task, TimeSession } from '../types';
+import { addDays, formatDateIso, getMonthRange, getMonthString, parseDate } from '../utils/dateUtils';
+import type { RescheduleEntry, RescheduleReason, WithHistory } from './reschedule';
+
+/**
+ * Month and year reports. Pure selectors over data already held in
+ * LifeOSContext; call them inside useMemo in the view. No database access.
+ *
+ * Definitions (keep them identical everywhere, including the AI assistant):
+ *  - Habit day score: completed = 1, partial = progress / target (0.5 when the
+ *    habit has no numeric target), missed or no record = 0, skipped = excluded.
+ *  - Task day: tasks with dueDate == that day (not cancelled/skipped) are "due";
+ *    "done" = completed. Dates are LOCAL dates, never `toISOString().slice(0,10)`.
+ *  - Level (0..1, the water level in a tide cell): mean of the available
+ *    signals {habit rate, task rate}. null when the day had neither.
+ *  - Archived habits only count on days that have a recorded occurrence.
+ */
+export interface DataBundle {
+  tasks: Task[];
+  habits: Habit[];
+  occurrences: HabitOccurrence[];
+  timeSessions: TimeSession[];
+  scheduleBlocks: ScheduleBlock[];
+}
+
+export interface DayPoint {
+  date: string;
+  tasksDue: number;
+  tasksDone: number;
+  habitsScheduled: number;
+  habitsScore: number; // sum of habit day scores
+  trackedMin: number;
+  plannedMin: number;
+  level: number | null;
+}
+
+const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
+const localDate = (iso: string) => formatDateIso(new Date(iso));
+
+export function occurrenceScore(habit: Habit, occ?: HabitOccurrence): number | null {
+  if (!occ) return 0;
+  switch (occ.status) {
+    case 'completed':
+      return 1;
+    case 'skipped':
+      return null;
+    case 'missed':
+      return 0;
+    case 'partial': {
+      const target = habit.targetQuantity || 0;
+      if (target > 0 && habit.targetType === 'duration') return clamp01(occ.completedDuration / target);
+      if (target > 0 && (habit.targetType === 'quantity' || habit.targetType === 'count')) return clamp01(occ.completedQuantity / target);
+      return 0.5;
+    }
+  }
+}
+
+function scheduledIgnoringArchive(habit: Habit, date: string): boolean {
+  if (habit.startDate && date < habit.startDate) return false;
+  if (habit.endDate && date > habit.endDate) return false;
+  const dow = parseDate(date).getDay();
+  switch (habit.frequency) {
+    case 'weekdays': return dow >= 1 && dow <= 5;
+    case 'weekends': return dow === 0 || dow === 6;
+    case 'custom_days': return habit.selectedWeekdays?.includes(dow) ?? false;
+    default: return true;
+  }
+}
+
+export function buildDaySeries(from: string, to: string, data: DataBundle): DayPoint[] {
+  const dueByDate = new Map<string, Task[]>();
+  for (const t of data.tasks) {
+    if (!t.dueDate || t.status === 'cancelled' || t.status === 'skipped') continue;
+    (dueByDate.get(t.dueDate) ?? dueByDate.set(t.dueDate, []).get(t.dueDate)!).push(t);
+  }
+  const occ = new Map<string, HabitOccurrence>();
+  for (const o of data.occurrences) occ.set(`${o.habitId}|${o.date}`, o);
+
+  const tracked = new Map<string, number>();
+  for (const s of data.timeSessions) {
+    const d = localDate(s.startTime);
+    tracked.set(d, (tracked.get(d) ?? 0) + s.durationMinutes);
+  }
+  const planned = new Map<string, number>();
+  for (const b of data.scheduleBlocks) {
+    if (b.status === 'cancelled' || b.status === 'skipped') continue;
+    planned.set(b.date, (planned.get(b.date) ?? 0) + b.plannedDuration);
+  }
+
+  const points: DayPoint[] = [];
+  for (let d = parseDate(from), end = parseDate(to); d <= end; d = addDays(d, 1)) {
+    const date = formatDateIso(d);
+    const due = dueByDate.get(date) ?? [];
+    const tasksDone = due.filter((t) => t.status === 'completed').length;
+
+    let habitsScheduled = 0;
+    let habitsScore = 0;
+    for (const h of data.habits) {
+      const record = occ.get(`${h.id}|${date}`);
+      const counts = h.isArchived ? Boolean(record) : scheduledIgnoringArchive(h, date);
+      if (!counts) continue;
+      const score = occurrenceScore(h, record);
+      if (score === null) continue;
+      habitsScheduled += 1;
+      habitsScore += score;
+    }
+
+    const signals: number[] = [];
+    if (habitsScheduled > 0) signals.push(habitsScore / habitsScheduled);
+    if (due.length > 0) signals.push(tasksDone / due.length);
+
+    points.push({
+      date,
+      tasksDue: due.length,
+      tasksDone,
+      habitsScheduled,
+      habitsScore,
+      trackedMin: tracked.get(date) ?? 0,
+      plannedMin: planned.get(date) ?? 0,
+      level: signals.length ? signals.reduce((a, b) => a + b, 0) / signals.length : null,
+    });
+  }
+  return points;
+}
+
+export interface PeriodSummary {
+  days: number; // days counted (future days excluded)
+  activeDays: number;
+  tasksDue: number;
+  tasksDone: number;
+  taskRate: number | null;
+  habitsScheduled: number;
+  habitRate: number | null;
+  trackedMin: number;
+  plannedMin: number;
+  avgLevel: number | null;
+  bestDay?: DayPoint;
+}
+
+export function summarize(points: DayPoint[], today: string): PeriodSummary {
+  const counted = points.filter((p) => p.date <= today);
+  const sum = (f: (p: DayPoint) => number) => counted.reduce((a, p) => a + f(p), 0);
+  const tasksDue = sum((p) => p.tasksDue);
+  const tasksDone = sum((p) => p.tasksDone);
+  const habitsScheduled = sum((p) => p.habitsScheduled);
+  const levels = counted.map((p) => p.level).filter((l): l is number => l !== null);
+  const best = counted.filter((p) => p.level !== null).sort((a, b) => (b.level as number) - (a.level as number))[0];
+
+  return {
+    days: counted.length,
+    activeDays: counted.filter((p) => p.level !== null || p.trackedMin > 0).length,
+    tasksDue,
+    tasksDone,
+    taskRate: tasksDue ? tasksDone / tasksDue : null,
+    habitsScheduled,
+    habitRate: habitsScheduled ? sum((p) => p.habitsScore) / habitsScheduled : null,
+    trackedMin: sum((p) => p.trackedMin),
+    plannedMin: sum((p) => p.plannedMin),
+    avgLevel: levels.length ? levels.reduce((a, b) => a + b, 0) / levels.length : null,
+    bestDay: best,
+  };
+}
+
+const diff = (a: number | null, b: number | null) => (a === null || b === null ? null : a - b);
+
+export interface WeekdayStat { weekday: number; avgLevel: number | null; days: number } // 0 = Sunday
+
+export function weekdayProfile(points: DayPoint[], today: string): WeekdayStat[] {
+  const buckets = Array.from({ length: 7 }, (_, weekday) => ({ weekday, total: 0, days: 0 }));
+  for (const p of points) {
+    if (p.date > today || p.level === null) continue;
+    const b = buckets[parseDate(p.date).getDay()];
+    b.total += p.level;
+    b.days += 1;
+  }
+  return buckets.map((b) => ({ weekday: b.weekday, days: b.days, avgLevel: b.days ? b.total / b.days : null }));
+}
+
+export interface MonthReport {
+  month: string; // YYYY-MM
+  points: DayPoint[];
+  summary: PeriodSummary;
+  previous: PeriodSummary;
+  delta: { avgLevel: number | null; taskRate: number | null; habitRate: number | null; trackedMin: number };
+  weekdays: WeekdayStat[];
+}
+
+export const previousMonth = (month: string) => {
+  const [y, m] = month.split('-').map(Number);
+  return getMonthString(new Date(y, m - 2, 1));
+};
+
+export function buildMonthReport(month: string, data: DataBundle, today: string): MonthReport {
+  const { startDate, endDate } = getMonthRange(month);
+  const prev = getMonthRange(previousMonth(month));
+  const points = buildDaySeries(startDate, endDate, data);
+  const summary = summarize(points, today);
+  const previous = summarize(buildDaySeries(prev.startDate, prev.endDate, data), today);
+  return {
+    month,
+    points,
+    summary,
+    previous,
+    delta: {
+      avgLevel: diff(summary.avgLevel, previous.avgLevel),
+      taskRate: diff(summary.taskRate, previous.taskRate),
+      habitRate: diff(summary.habitRate, previous.habitRate),
+      trackedMin: summary.trackedMin - previous.trackedMin,
+    },
+    weekdays: weekdayProfile(points, today),
+  };
+}
+
+export interface YearReport {
+  year: number;
+  months: { month: string; points: DayPoint[]; summary: PeriodSummary }[];
+  summary: PeriodSummary;
+  previous: PeriodSummary;
+  bestMonth?: { month: string; avgLevel: number };
+}
+
+export function buildYearReport(year: number, data: DataBundle, today: string): YearReport {
+  const points = buildDaySeries(`${year}-01-01`, `${year}-12-31`, data);
+  const months = Array.from({ length: 12 }, (_, i) => {
+    const month = `${year}-${String(i + 1).padStart(2, '0')}`;
+    const monthPoints = points.filter((p) => p.date.startsWith(month));
+    return { month, points: monthPoints, summary: summarize(monthPoints, today) };
+  });
+  const best = months.filter((m) => m.summary.avgLevel !== null).sort((a, b) => (b.summary.avgLevel as number) - (a.summary.avgLevel as number))[0];
+  return {
+    year,
+    months,
+    summary: summarize(points, today),
+    previous: summarize(buildDaySeries(`${year - 1}-01-01`, `${year - 1}-12-31`, data), today),
+    bestMonth: best ? { month: best.month, avgLevel: best.summary.avgLevel as number } : undefined,
+  };
+}
+
+/* ------------------------------ habit detail ------------------------------ */
+
+export interface HabitConsistency {
+  habitId: string;
+  name: string;
+  scheduled: number;
+  score: number;
+  rate: number | null;
+  bestStreak: number; // consecutive SCHEDULED days fully completed; unscheduled days do not break it
+}
+
+export function habitConsistency(habits: Habit[], occurrences: HabitOccurrence[], from: string, to: string, today: string): HabitConsistency[] {
+  const occ = new Map(occurrences.map((o) => [`${o.habitId}|${o.date}`, o]));
+  const last = to < today ? to : today;
+
+  return habits.map((h) => {
+    let scheduled = 0;
+    let score = 0;
+    let run = 0;
+    let best = 0;
+    for (let d = parseDate(from), end = parseDate(last); d <= end; d = addDays(d, 1)) {
+      const date = formatDateIso(d);
+      const record = occ.get(`${h.id}|${date}`);
+      if (!(h.isArchived ? Boolean(record) : scheduledIgnoringArchive(h, date))) continue;
+      const s = occurrenceScore(h, record);
+      if (s === null) continue;
+      scheduled += 1;
+      score += s;
+      run = s >= 1 ? run + 1 : 0;
+      best = Math.max(best, run);
+    }
+    return { habitId: h.id, name: h.name, scheduled, score, rate: scheduled ? score / scheduled : null, bestStreak: best };
+  });
+}
+
+/* --------------------------------- goals ---------------------------------- */
+
+export type PaceStatus = 'ahead' | 'on_track' | 'behind' | 'at_risk' | 'done';
+
+/** Where you "should" be today on a straight line from start to deadline. */
+export function goalPace(startDate: string, targetDate: string, percent: number, today: string) {
+  const total = parseDate(targetDate).getTime() - parseDate(startDate).getTime();
+  const elapsed = parseDate(today).getTime() - parseDate(startDate).getTime();
+  const expectedPercent = total <= 0 ? 100 : Math.max(0, Math.min(100, (elapsed / total) * 100));
+  const delta = percent - expectedPercent;
+  const status: PaceStatus = percent >= 100 ? 'done' : delta >= 5 ? 'ahead' : delta > -5 ? 'on_track' : delta > -20 ? 'behind' : 'at_risk';
+  return { expectedPercent, delta, status };
+}
+
+/* ------------------------------- rescheduling ------------------------------ */
+
+export interface RescheduleStats {
+  count: number;
+  byReason: Partial<Record<RescheduleReason | 'unspecified', number>>;
+  topReason?: RescheduleReason | 'unspecified';
+}
+
+export function rescheduleStats(items: WithHistory[], from: string, to: string): RescheduleStats {
+  const byReason: RescheduleStats['byReason'] = {};
+  let count = 0;
+  for (const item of items) {
+    for (const e of (item.rescheduleHistory ?? []) as RescheduleEntry[]) {
+      const d = localDate(e.at);
+      if (d < from || d > to) continue;
+      count += 1;
+      const key = e.reason ?? 'unspecified';
+      byReason[key] = (byReason[key] ?? 0) + 1;
+    }
+  }
+  const top = (Object.entries(byReason) as [RescheduleStats['topReason'] & string, number][]).sort((a, b) => b[1] - a[1])[0];
+  return { count, byReason, topReason: top?.[0] };
+}
+=== END FILE ===
+
+=== FILE: src/design/Waterline.tsx ===
+import type { CSSProperties } from 'react';
+import type { PaceStatus } from './analytics';
+import { useReady } from './useReady';
+
+/**
+ * Progress as a waterline with a pace tick: the thin mark shows where you
+ * "should" be today. Colour never carries the meaning alone; always render
+ * PACE_COPY[status] next to it.
+ */
+const FILL: Record<PaceStatus, string> = {
+  ahead: 'bg-emerald-400',
+  on_track: 'bg-brand-400',
+  behind: 'bg-amber-400',
+  at_risk: 'bg-rose-400',
+  done: 'bg-emerald-400',
+};
+
+export const PACE_COPY: Record<PaceStatus, string> = {
+  ahead: 'Ahead of plan',
+  on_track: 'On track',
+  behind: 'A little behind',
+  at_risk: 'Needs attention',
+  done: 'Done',
+};
+
+const clamp = (n: number) => Math.max(0, Math.min(100, n));
+
+export interface WaterlineProps {
+  percent: number; // 0..100
+  expectedPercent?: number; // 0..100, draws the pace tick
+  status?: PaceStatus;
+  label: string; // accessible name, e.g. the goal title
+  className?: string;
+}
+
+export function Waterline({ percent, expectedPercent, status = 'on_track', label, className = '' }: WaterlineProps) {
+  const p = clamp(percent);
+  const ready = useReady(); // fills from 0 on mount, then eases to new values
+  const text =
+    expectedPercent === undefined
+      ? `${Math.round(p)}% done`
+      : `${Math.round(p)}% done. The plan puts you at ${Math.round(clamp(expectedPercent))}% by today.`;
+
+  return (
+    <div
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(p)}
+      aria-valuetext={text}
+      data-ready={ready}
+      className={`waterline ${className}`}
+    >
+      <div className={`waterline__fill ${FILL[status]}`} style={{ ['--w' as string]: `${p}%` } as CSSProperties} />
+      {expectedPercent !== undefined && status !== 'done' && (
+        <div className="waterline__pace" style={{ left: `calc(${clamp(expectedPercent)}% - 1px)` }} aria-hidden="true" />
+      )}
+    </div>
+  );
+}
+=== END FILE ===
+
+=== FILE: src/design/TideGrid.tsx ===
+import type { CSSProperties } from 'react';
+import type { DayPoint } from './analytics';
+import { useReady } from './useReady';
+
+/**
+ * Tide cells: each day is a small square whose WATER LEVEL (fill from the
+ * bottom) encodes how much of the day's plan was done. Level is 0..1, null =
+ * "nothing planned" (shown as an empty outlined cell, never as zero).
+ *
+ * TideMonth: calendar grid, cells are buttons (keyboard + screen reader friendly).
+ * TideYear : 12 rows x 31 days overview; cells are decorative with a title,
+ *            each month label is the button that drills into that month.
+ * Number-on-water contrast: when the cell is almost full the day number flips
+ * to the canvas colour (text-canvas), which works in both themes.
+ */
+const pct = (level: number | null) => (level === null ? 'no plan' : `${Math.round(level * 100)}%`);
+const dayNumber = (date: string) => Number(date.slice(8, 10));
+
+const cellStyle = (level: number | null, index = 0): CSSProperties => ({ ['--level' as string]: level ?? 0, ['--i' as string]: Math.round(index) });
+
+export function defaultCellLabel(p: DayPoint) {
+  const bits: string[] = [];
+  if (p.tasksDue) bits.push(`${p.tasksDone} of ${p.tasksDue} tasks`);
+  if (p.habitsScheduled) bits.push(`${Math.round(p.habitsScore)} of ${p.habitsScheduled} habits`);
+  return `${p.date}: ${pct(p.level)}${bits.length ? `, ${bits.join(', ')}` : ''}`;
+}
+
+export interface TideMonthProps {
+  points: DayPoint[]; // every day of ONE month, in order
+  today: string;
+  weekStartDay?: 0 | 1;
+  selectedDate?: string;
+  onSelect?: (date: string) => void;
+  labelFor?: (p: DayPoint) => string;
+}
+
+export function TideMonth({ points, today, weekStartDay = 1, selectedDate, onSelect, labelFor = defaultCellLabel }: TideMonthProps) {
+  const ready = useReady();
+  if (!points.length) return null;
+  const firstDow = new Date(`${points[0].date}T00:00:00`).getDay();
+  const blanks = (firstDow - weekStartDay + 7) % 7;
+  const weekdayNames = Array.from({ length: 7 }, (_, i) =>
+    new Intl.DateTimeFormat(undefined, { weekday: 'narrow' }).format(new Date(2026, 11, 6 + ((weekStartDay + i) % 7))),
+  );
+
+  return (
+    <div role="grid" aria-label="Month at a glance" data-ready={ready} className="grid grid-cols-7 gap-1.5">
+      {weekdayNames.map((n, i) => (
+        <div key={i} role="columnheader" className="text-center text-[11px] font-medium text-ink-soft">
+          {n}
+        </div>
+      ))}
+      {Array.from({ length: blanks }, (_, i) => (
+        <div key={`b${i}`} aria-hidden="true" />
+      ))}
+      {points.map((p, i) => {
+        const isFuture = p.date > today;
+        const full = (p.level ?? 0) >= 0.85;
+        return (
+          <button
+            key={p.date}
+            type="button"
+            role="gridcell"
+            onClick={() => onSelect?.(p.date)}
+            aria-label={labelFor(p)}
+            aria-pressed={selectedDate === p.date}
+            data-today={p.date === today}
+            data-future={isFuture}
+            data-empty={!isFuture && p.level === null}
+            style={cellStyle(isFuture ? null : p.level, i)}
+            className="tide-cell aspect-square min-h-8 text-left disabled:cursor-default"
+            disabled={!onSelect}
+          >
+            <span className="tide-cell__water" aria-hidden="true" />
+            <span className={`relative p-1 text-[11px] font-medium tnum ${full ? 'text-canvas' : 'text-ink-soft'}`}>{dayNumber(p.date)}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export interface TideYearProps {
+  months: { month: string; label: string; points: DayPoint[] }[];
+  today: string;
+  onSelectMonth?: (month: string) => void;
+}
+
+export function TideYear({ months, today, onSelectMonth }: TideYearProps) {
+  const ready = useReady();
+  return (
+    <div className="overflow-x-auto" data-ready={ready} role="group" aria-label="Year at a glance">
+      <div className="min-w-[640px] space-y-1">
+        {months.map((m, mi) => (
+          <div key={m.month} className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onSelectMonth?.(m.month)}
+              className="w-9 shrink-0 text-left text-xs font-medium text-ink-soft hover:text-ink"
+              aria-label={`Open ${m.label}`}
+            >
+              {m.label}
+            </button>
+            <div className="grid flex-1 gap-[3px]" style={{ gridTemplateColumns: 'repeat(31, minmax(0, 1fr))' }}>
+              {Array.from({ length: 31 }, (_, i) => {
+                const p = m.points[i];
+                if (!p) return <span key={i} aria-hidden="true" />;
+                const isFuture = p.date > today;
+                return (
+                  <span
+                    key={p.date}
+                    title={defaultCellLabel(p)}
+                    data-today={p.date === today}
+                    data-future={isFuture}
+                    data-empty={!isFuture && p.level === null}
+                    style={cellStyle(isFuture ? null : p.level, mi * 3 + i / 8)}
+                    className="tide-cell aspect-square"
+                  >
+                    <span className="tide-cell__water" aria-hidden="true" />
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+=== END FILE ===
+
+=== FILE: src/design/DayRibbon.tsx ===
+import type { CSSProperties } from 'react';
+
+/**
+ * The Day Ribbon: today as one horizontal strip. Planned blocks are outlines,
+ * finished work is filled, "now" is a vertical marker. This is the memorable
+ * element of the Today screen, so it is the ONE place that animates on load
+ * (segments draw in once via .ribbon-seg).
+ * Presentational only: pass blocks in, get onSelect back. Do not call
+ * useLifeOS() in here.
+ */
+export interface RibbonBlock {
+  id: string;
+  title: string;
+  startTime: string; // HH:MM
+  endTime: string; // HH:MM
+  status: 'scheduled' | 'in_progress' | 'completed' | 'skipped' | 'cancelled';
+}
+
+const toMin = (t: string) => {
+  const [h, m] = t.split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+};
+
+const TONE: Record<RibbonBlock['status'], string> = {
+  completed: 'bg-emerald-400 text-canvas border-emerald-400',
+  in_progress: 'bg-brand-400 text-canvas border-brand-400',
+  scheduled: 'bg-brand-950 text-ink border-brand-400/60',
+  skipped: 'bg-transparent text-ink-soft border-line border-dashed',
+  cancelled: 'bg-transparent text-ink-soft border-line border-dashed line-through',
+};
+
+export interface DayRibbonProps {
+  blocks: RibbonBlock[];
+  dayStartHour: number;
+  dayEndHour: number;
+  nowMinutes?: number | null; // minutes since midnight; pass null for non-today dates
+  onSelect?: (blockId: string) => void;
+}
+
+export function DayRibbon({ blocks, dayStartHour, dayEndHour, nowMinutes = null, onSelect }: DayRibbonProps) {
+  const start = dayStartHour * 60;
+  const end = dayEndHour * 60;
+  const span = Math.max(60, end - start);
+  const pos = (min: number) => `${((Math.min(end, Math.max(start, min)) - start) / span) * 100}%`;
+
+  // Greedy lanes so overlapping blocks stack instead of hiding each other.
+  const sorted = [...blocks].sort((a, b) => toMin(a.startTime) - toMin(b.startTime));
+  const laneEnds: number[] = [];
+  const placed = sorted
+    .map((b) => {
+      const s = toMin(b.startTime);
+      const e = toMin(b.endTime) <= s ? end : toMin(b.endTime);
+      if (e <= start || s >= end) return null;
+      let lane = laneEnds.findIndex((le) => le <= s);
+      if (lane === -1) lane = laneEnds.push(0) - 1;
+      laneEnds[lane] = e;
+      return { b, s, e, lane };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  const lanes = Math.max(1, laneEnds.length);
+  const LANE_H = 30;
+  const ticks = Array.from({ length: Math.floor((end - start) / 180) + 1 }, (_, i) => start + i * 180);
+
+  return (
+    <div className="w-full" role="group" aria-label="Today's blocks">
+      <div className="relative rounded-control bg-rail" style={{ height: lanes * LANE_H + 8 }}>
+        {placed.map(({ b, s, e, lane }, i) => (
+          <button
+            key={b.id}
+            type="button"
+            onClick={() => onSelect?.(b.id)}
+            title={`${b.title}, ${b.startTime}–${b.endTime}`}
+            className={`ribbon-seg absolute overflow-hidden rounded-chip border px-1.5 text-left text-[11px] font-medium leading-6 ${TONE[b.status]}`}
+            style={{ left: pos(s), width: `calc(${pos(e)} - ${pos(s)})`, top: 4 + lane * LANE_H, height: LANE_H - 4, ['--i' as string]: i } as CSSProperties}
+          >
+            <span className="block truncate">{b.title}</span>
+          </button>
+        ))}
+        {nowMinutes !== null && nowMinutes >= start && nowMinutes <= end && (
+          <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-ink" style={{ left: pos(nowMinutes) }} aria-label="Now" role="img">
+            <span className="live-dot absolute -top-1 -left-[3px] h-2 w-2 rounded-full bg-ink" />
+          </div>
+        )}
+      </div>
+      <div className="relative mt-1 h-4 text-[11px] text-ink-soft tnum" aria-hidden="true">
+        {ticks.map((t) => (
+          <span key={t} className="absolute -translate-x-1/2" style={{ left: pos(t) }}>
+            {String(Math.floor(t / 60) % 24).padStart(2, '0')}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+=== END FILE ===
+
+=== FILE: src/design/SegmentedTabs.tsx ===
+import { useRef } from 'react';
+import type { KeyboardEvent } from 'react';
+import { motion } from 'motion/react';
+import { spring } from './motion';
+
+/** Tabs with an animated pill. Arrow keys move between tabs (roving tabindex). */
+export interface SegmentedItem<T extends string> {
+  id: T;
+  label: string;
+  count?: number;
+}
+
+export function SegmentedTabs<T extends string>({
+  items,
+  value,
+  onChange,
+  label,
+  idPrefix = 'seg',
+}: {
+  items: readonly SegmentedItem<T>[];
+  value: T;
+  onChange: (id: T) => void;
+  label: string;
+  idPrefix?: string;
+}) {
+  const refs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const i = items.findIndex((x) => x.id === value);
+    const next = e.key === 'ArrowRight' ? (i + 1) % items.length : e.key === 'ArrowLeft' ? (i - 1 + items.length) % items.length : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    onChange(items[next].id);
+    refs.current[items[next].id]?.focus();
+  };
+
+  return (
+    <div role="tablist" aria-label={label} onKeyDown={onKeyDown} className="inline-flex gap-1 rounded-control bg-rail p-1">
+      {items.map((item) => {
+        const active = item.id === value;
+        return (
+          <button
+            key={item.id}
+            ref={(el) => {
+              refs.current[item.id] = el;
+            }}
+            role="tab"
+            type="button"
+            aria-selected={active}
+            tabIndex={active ? 0 : -1}
+            onClick={() => onChange(item.id)}
+            className={`relative rounded-[8px] px-3 py-1.5 text-sm font-medium transition-colors ${active ? 'text-ink' : 'text-ink-soft hover:text-ink'}`}
+          >
+            {active && (
+              <motion.span layoutId={`${idPrefix}-pill`} transition={spring.snappy} className="absolute inset-0 rounded-[8px] border border-line bg-surface" />
+            )}
+            <span className="relative">
+              {item.label}
+              {item.count !== undefined && <span className="ml-1.5 text-ink-soft tnum">{item.count}</span>}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+=== END FILE ===
+
+=== FILE: src/design/RescheduleSheet.tsx ===
+import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { RESCHEDULE_REASONS } from './reschedule';
+import type { RescheduleReason } from './reschedule';
+import { scrimVariants, sheetVariants } from './motion';
+
+/**
+ * "Move this" sheet for tasks, planner blocks and catch-up items.
+ * Presentational: the parent builds `targets` (see quickTargets) and decides
+ * what confirm does (planTaskReschedule / planBlockReschedule -> context).
+ * `error` shows a plain-language reason when the move was rejected.
+ */
+export interface RescheduleTarget {
+  id: string;
+  label: string; // e.g. "Tomorrow"
+  date: string; // YYYY-MM-DD
+  hint?: string; // e.g. "Sun, 13 Dec"
+}
+
+export interface RescheduleSheetProps {
+  open: boolean;
+  title: string;
+  subtitle?: string;
+  today: string;
+  targets: RescheduleTarget[];
+  reasons?: readonly { id: RescheduleReason; label: string }[];
+  error?: string | null;
+  confirmLabel?: string;
+  onConfirm: (choice: { date: string; reason?: RescheduleReason }) => void;
+  onClose: () => void;
+}
+
+export function RescheduleSheet({
+  open,
+  title,
+  subtitle,
+  today,
+  targets,
+  reasons = RESCHEDULE_REASONS,
+  error,
+  confirmLabel = 'Move',
+  onConfirm,
+  onClose,
+}: RescheduleSheetProps) {
+  const [date, setDate] = useState(targets[0]?.date ?? today);
+  const [reason, setReason] = useState<RescheduleReason | undefined>();
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setDate(targets[0]?.date ?? today);
+    setReason(undefined);
+    panelRef.current?.focus();
+    // Reset only when the sheet opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" initial="hidden" animate="visible" exit="exit">
+          <motion.div variants={scrimVariants} className="absolute inset-0 bg-neutral-50/40" onClick={onClose} aria-hidden="true" />
+          <motion.div
+            ref={panelRef}
+            variants={sheetVariants}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reschedule-title"
+            tabIndex={-1}
+            onKeyDown={(e) => e.key === 'Escape' && onClose()}
+            className="surface relative w-full max-w-md rounded-b-none p-5 outline-none sm:rounded-b-panel"
+          >
+            <h2 id="reschedule-title" className="text-lg font-semibold">{title}</h2>
+            {subtitle && <p className="mt-0.5 text-sm text-ink-soft">{subtitle}</p>}
+
+            <fieldset className="mt-4">
+              <legend className="mb-2 text-sm font-medium text-ink">Move to</legend>
+              <div className="flex flex-wrap gap-2">
+                {targets.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-pressed={date === t.date}
+                    onClick={() => setDate(t.date)}
+                    className={`rounded-control border px-3 py-2 text-left text-sm transition-colors ${
+                      date === t.date ? 'border-brand-400 bg-brand-950 text-ink' : 'border-line text-ink-soft hover:text-ink'
+                    }`}
+                  >
+                    <span className="block font-medium">{t.label}</span>
+                    {t.hint && <span className="block text-xs tnum">{t.hint}</span>}
+                  </button>
+                ))}
+              </div>
+              <label className="mt-3 block text-sm text-ink-soft">
+                Pick a date
+                <input
+                  type="date"
+                  min={today}
+                  value={date}
+                  onChange={(e) => e.target.value && setDate(e.target.value)}
+                  className="mt-1 block w-full rounded-control border border-line bg-canvas px-3 py-2 text-ink"
+                />
+              </label>
+            </fieldset>
+
+            <fieldset className="mt-4">
+              <legend className="mb-2 text-sm font-medium text-ink">What got in the way? <span className="font-normal text-ink-soft">Optional</span></legend>
+              <div className="flex flex-wrap gap-2">
+                {reasons.map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    aria-pressed={reason === r.id}
+                    onClick={() => setReason(reason === r.id ? undefined : r.id)}
+                    className={`rounded-full border px-3 py-1 text-sm transition-colors ${
+                      reason === r.id ? 'border-brand-400 bg-brand-950 text-ink' : 'border-line text-ink-soft hover:text-ink'
+                    }`}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+
+            {error && (
+              <p role="alert" className="mt-4 rounded-control border border-rose-400/40 bg-rose-950 px-3 py-2 text-sm text-rose-300">
+                {error}
+              </p>
+            )}
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={onClose} className="rounded-control px-4 py-2 text-sm font-medium text-ink-soft hover:text-ink">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => onConfirm({ date, reason })}
+                className="rounded-control bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700"
+              >
+                {confirmLabel}
+              </button>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+=== END FILE ===
+
+=== FILE: src/design/hashRoute.test.ts ===
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { formatHash, parseHash, routeToView, viewToRoute } from './hashRoute.ts';
+
+test('parses sections, tabs and date', () => {
+  assert.deepEqual(parseHash('#/plan/calendar?date=2026-12-12'), { section: 'plan', tab: 'calendar', date: '2026-12-12' });
+  assert.deepEqual(parseHash('#/goals'), { section: 'goals' });
+});
+
+test('falls back to Today for unknown or empty hashes', () => {
+  assert.deepEqual(parseHash(''), { section: 'today' });
+  assert.deepEqual(parseHash('#/nonsense/foo'), { section: 'today' });
+});
+
+test('drops invalid tab and invalid date', () => {
+  assert.deepEqual(parseHash('#/goals/zzz?date=tomorrow'), { section: 'goals' });
+});
+
+test('round trips', () => {
+  const r = { section: 'progress' as const, tab: 'reviews', date: '2026-01-05' };
+  assert.deepEqual(parseHash(formatHash(r)), r);
+});
+
+test('maps to legacy views and back', () => {
+  assert.equal(routeToView({ section: 'today' }), 'dashboard');
+  assert.equal(routeToView({ section: 'plan' }), 'planner');
+  assert.equal(routeToView({ section: 'plan', tab: 'time' }), 'timer');
+  assert.equal(routeToView({ section: 'progress', tab: 'reviews' }), 'history');
+  assert.deepEqual(viewToRoute('calendar'), { section: 'plan', tab: 'calendar' });
+  assert.deepEqual(viewToRoute('dashboard'), { section: 'today' });
+  assert.deepEqual(viewToRoute('assistant'), { section: 'assistant' });
+});
+=== END FILE ===
+
+=== FILE: src/design/reschedule.test.ts ===
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { ScheduleBlock, Task } from '../types';
+import { findFreeSlot, getCatchUpItems, planBlockReschedule, planCarryOver, planTaskReschedule, quickTargets } from './reschedule.ts';
+
+const NOW = '2026-12-12T10:00:00.000Z';
+
+const block = (o: Partial<ScheduleBlock> & Pick<ScheduleBlock, 'id' | 'date' | 'startTime' | 'endTime'>): ScheduleBlock => ({
+  title: o.id,
+  plannedDuration: 60,
+  actualDuration: 0,
+  category: 'Work',
+  priority: 'medium',
+  status: 'scheduled',
+  createdAt: NOW,
+  updatedAt: NOW,
+  ...o,
+});
+const task = (o: Partial<Task> & Pick<Task, 'id'>): Task => ({
+  title: o.id,
+  priority: 'medium',
+  status: 'not_started',
+  category: 'Work',
+  estimatedDuration: 30,
+  actualDuration: 0,
+  tags: [],
+  createdAt: NOW,
+  updatedAt: NOW,
+  ...o,
+});
+
+test('quickTargets: Saturday 2026-12-12', () => {
+  assert.deepEqual(quickTargets('2026-12-12', 1), [
+    { id: 'tomorrow', date: '2026-12-13' },
+    { id: 'weekend', date: '2026-12-19' },
+    { id: 'next_week', date: '2026-12-14' },
+  ]);
+});
+
+test('quickTargets drops duplicate dates (Friday: weekend == tomorrow, Sunday: next week == tomorrow)', () => {
+  assert.deepEqual(quickTargets('2026-12-11', 1).map((t) => [t.id, t.date]), [['tomorrow', '2026-12-12'], ['next_week', '2026-12-14']]);
+  assert.deepEqual(quickTargets('2026-12-13', 1).map((t) => [t.id, t.date]), [['tomorrow', '2026-12-14'], ['weekend', '2026-12-19']]);
+});
+
+test('getCatchUpItems: priority first, block replaces its linked task, finished work ignored', () => {
+  const tasks = [
+    task({ id: 't-old', dueDate: '2026-12-08', priority: 'low' }),
+    task({ id: 't-linked', dueDate: '2026-12-10', priority: 'high' }),
+    task({ id: 't-done', dueDate: '2026-12-09', status: 'completed' }),
+    task({ id: 't-today', dueDate: '2026-12-12' }),
+  ];
+  const blocks = [
+    block({ id: 'b-linked', date: '2026-12-10', startTime: '09:00', endTime: '10:00', linkedTaskId: 't-linked', priority: 'high' }),
+    block({ id: 'b-stale', date: '2026-12-09', startTime: '09:00', endTime: '10:00', linkedTaskId: 't-done' }),
+    block({ id: 'b-ancient', date: '2026-11-01', startTime: '09:00', endTime: '10:00' }),
+    block({ id: 'b-ok', date: '2026-12-11', startTime: '09:00', endTime: '10:00', status: 'completed' }),
+  ];
+  const items = getCatchUpItems({ tasks, scheduleBlocks: blocks, today: '2026-12-12' });
+  assert.deepEqual(items.map((i) => `${i.kind}:${i.id}`), ['block:b-linked', 'task:t-old']);
+  assert.equal(items[0].daysLate, 2);
+});
+
+test('findFreeSlot: first gap, respects notBefore, ignores cancelled, null when full', () => {
+  const day = '2026-12-14';
+  const blocks = [
+    block({ id: 'a', date: day, startTime: '09:00', endTime: '10:00' }),
+    block({ id: 'b', date: day, startTime: '10:00', endTime: '11:30' }),
+    block({ id: 'c', date: day, startTime: '06:00', endTime: '07:00', status: 'cancelled' }),
+  ];
+  const base = { blocks, date: day, durationMin: 60, dayStartHour: 6, dayEndHour: 22 };
+  assert.deepEqual(findFreeSlot(base), { startTime: '06:00', endTime: '07:00' });
+  assert.deepEqual(findFreeSlot({ ...base, notBeforeTime: '09:00' }), { startTime: '11:30', endTime: '12:30' });
+  assert.equal(findFreeSlot({ ...base, blocks: [block({ id: 'x', date: day, startTime: '06:00', endTime: '22:00', plannedDuration: 960 })] }), null);
+});
+
+test('planBlockReschedule: auto slot, history, and guard rails', () => {
+  const b = block({ id: 'slip', date: '2026-12-11', startTime: '09:00', endTime: '10:00' });
+  const other = block({ id: 'o', date: '2026-12-12', startTime: '09:00', endTime: '10:30' });
+
+  const auto = planBlockReschedule({ block: b, toDate: '2026-12-12', blocks: [b, other], dayStartHour: 6, dayEndHour: 22, reason: 'no_time', nowIso: NOW });
+  assert.ok(auto.ok);
+  if (auto.ok) {
+    assert.equal(auto.startTime, '10:30');
+    assert.equal(auto.patch.date, '2026-12-12');
+    assert.equal(auto.patch.status, 'scheduled');
+    assert.deepEqual(auto.patch.rescheduleHistory, [{ from: '2026-12-11', to: '2026-12-12', reason: 'no_time', at: NOW }]);
+  }
+
+  const clash = planBlockReschedule({ block: b, toDate: '2026-12-12', toStartTime: '09:30', blocks: [b, other], dayStartHour: 6, dayEndHour: 22, nowIso: NOW });
+  assert.equal(clash.ok, false);
+
+  const done = planBlockReschedule({ block: { ...b, status: 'completed' }, toDate: '2026-12-12', blocks: [b], dayStartHour: 6, dayEndHour: 22, nowIso: NOW });
+  assert.equal(done.ok, false);
+
+  const same = planBlockReschedule({ block: b, toDate: '2026-12-11', toStartTime: '09:00', blocks: [b], dayStartHour: 6, dayEndHour: 22, nowIso: NOW });
+  assert.equal(same.ok, false);
+});
+
+test('planCarryOver stacks blocks without overlaps and reports what did not fit', () => {
+  const from = '2026-12-11';
+  const b1 = block({ id: 'b1', date: from, startTime: '09:00', endTime: '10:00' });
+  const b2 = block({ id: 'b2', date: from, startTime: '09:30', endTime: '10:30' });
+  const res = planCarryOver({ blocksToMove: [b2, b1], allBlocks: [b1, b2], toDate: '2026-12-12', dayStartHour: 6, dayEndHour: 22, nowIso: NOW });
+  assert.deepEqual(res.moved.map((m) => [m.blockId, m.startTime, m.endTime]), [['b1', '09:00', '10:00'], ['b2', '10:00', '11:00']]);
+  assert.equal(res.unplaced.length, 0);
+
+  const wall = block({ id: 'wall', date: '2026-12-12', startTime: '06:00', endTime: '22:00', plannedDuration: 960 });
+  const tight = planCarryOver({
+    blocksToMove: [b1],
+    allBlocks: [b1, wall],
+    toDate: '2026-12-12',
+    dayStartHour: 6,
+    dayEndHour: 22,
+    nowIso: NOW,
+  });
+  assert.equal(tight.unplaced.length, 1);
+});
+
+test('planTaskReschedule appends history and sets a readable delay reason', () => {
+  const t = task({ id: 't', dueDate: '2026-12-10' });
+  const patch = planTaskReschedule(t, '2026-12-14', 'low_energy', NOW);
+  assert.equal(patch.dueDate, '2026-12-14');
+  assert.equal(patch.delayReason, 'Low energy');
+  assert.equal(patch.rescheduleHistory.length, 1);
+  const again = planTaskReschedule({ ...t, ...patch }, '2026-12-16', 'blocked', NOW);
+  assert.equal(again.rescheduleHistory.length, 2);
+});
+=== END FILE ===
+
+=== FILE: src/design/analytics.test.ts ===
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Habit, HabitOccurrence, TimeSession, Task } from '../types';
+import { buildDaySeries, buildMonthReport, buildYearReport, goalPace, habitConsistency, occurrenceScore, rescheduleStats, summarize, weekdayProfile } from './analytics.ts';
+
+const NOW = '2026-12-12T10:00:00.000Z';
+const localIso = (y: number, m: number, d: number, h: number) => new Date(y, m - 1, d, h, 0).toISOString();
+
+const habit = (o: Partial<Habit> & Pick<Habit, 'id'>): Habit => ({
+  name: o.id, category: 'Health', icon: 'dumbbell', color: '#0f7f86', startDate: '2026-11-01', frequency: 'daily', selectedWeekdays: [],
+  targetType: 'binary', targetQuantity: 1, unitOfMeasurement: '', isArchived: false, createdAt: NOW, updatedAt: NOW, ...o,
+});
+const occ = (habitId: string, date: string, status: HabitOccurrence['status'], extra: Partial<HabitOccurrence> = {}): HabitOccurrence => ({
+  id: `${habitId}-${date}`, habitId, date, status, completedQuantity: 0, completedDuration: 0, updatedAt: NOW, ...extra,
+});
+const task = (id: string, dueDate: string, status: Task['status']): Task => ({
+  id, title: id, dueDate, priority: 'medium', status, category: 'Work', estimatedDuration: 30, actualDuration: 0, tags: [], createdAt: NOW, updatedAt: NOW,
+});
+const session = (id: string, y: number, m: number, d: number, minutes: number): TimeSession => ({
+  id, title: id, startTime: localIso(y, m, d, 9), durationMinutes: minutes, category: 'Work', isManual: false, createdAt: NOW,
+});
+
+const data = {
+  habits: [habit({ id: 'read' }), habit({ id: 'gym', frequency: 'weekdays' })],
+  occurrences: [
+    occ('read', '2026-12-07', 'completed'), occ('gym', '2026-12-07', 'completed'),
+    occ('read', '2026-12-08', 'completed'), occ('gym', '2026-12-08', 'partial'),
+    occ('read', '2026-12-09', 'skipped'),
+  ],
+  tasks: [task('a', '2026-12-07', 'completed'), task('b', '2026-12-07', 'not_started'), task('c', '2026-12-08', 'cancelled')],
+  timeSessions: [session('s1', 2026, 12, 7, 90), session('s2', 2026, 12, 7, 30)],
+  scheduleBlocks: [],
+};
+
+test('occurrenceScore handles partial progress and skipped days', () => {
+  const h = habit({ id: 'water', targetType: 'quantity', targetQuantity: 8 });
+  assert.equal(occurrenceScore(h, occ('water', 'd', 'partial', { completedQuantity: 6 })), 0.75);
+  assert.equal(occurrenceScore(h, occ('water', 'd', 'skipped')), null);
+  assert.equal(occurrenceScore(h, undefined), 0);
+  assert.equal(occurrenceScore(habit({ id: 'x' }), occ('x', 'd', 'partial')), 0.5);
+});
+
+test('day series: Monday 2026-12-07 blends habits (1.0) and tasks (0.5)', () => {
+  const [mon, tue, wed] = buildDaySeries('2026-12-07', '2026-12-09', data);
+  assert.equal(mon.habitsScheduled, 2);
+  assert.equal(mon.tasksDue, 2);
+  assert.equal(mon.trackedMin, 120);
+  assert.equal(mon.level, (1 + 0.5) / 2);
+  // Tuesday: read=1, gym partial=0.5 -> 0.75. The cancelled task is not "due".
+  assert.equal(tue.tasksDue, 0);
+  assert.equal(tue.level, 0.75);
+  // Wednesday: read skipped (excluded), gym has no record -> 0
+  assert.equal(wed.habitsScheduled, 1);
+  assert.equal(wed.level, 0);
+});
+
+test('summarize ignores future days and reports rates', () => {
+  const points = buildDaySeries('2026-12-07', '2026-12-13', data);
+  const s = summarize(points, '2026-12-09');
+  assert.equal(s.days, 3);
+  assert.equal(s.tasksDue, 2);
+  assert.equal(s.taskRate, 0.5);
+  assert.equal(s.trackedMin, 120);
+  assert.equal(s.bestDay?.date, '2026-12-07');
+});
+
+test('month report compares with previous month and builds a weekday profile', () => {
+  const r = buildMonthReport('2026-12', data, '2026-12-12');
+  assert.equal(r.points.length, 31);
+  assert.equal(r.month, '2026-12');
+  assert.equal(r.weekdays.length, 7);
+  assert.ok(r.summary.habitRate !== null);
+  // November has no records, only missed habit days, so the delta must exist and be a number
+  assert.equal(typeof r.delta.habitRate, 'number');
+  const p = weekdayProfile(r.points, '2026-12-12');
+  assert.equal(p[1].weekday, 1); // Monday bucket
+});
+
+test('year report has 12 months and finds the best one', () => {
+  const y = buildYearReport(2026, data, '2026-12-12');
+  assert.equal(y.months.length, 12);
+  assert.equal(y.months[11].points.length, 31);
+  assert.ok(y.bestMonth);
+});
+
+test('habit consistency: skipped excluded, best streak counts completed scheduled days', () => {
+  const [read, gym] = habitConsistency(data.habits, data.occurrences, '2026-12-07', '2026-12-09', '2026-12-12');
+  assert.equal(read.scheduled, 2); // 12-09 skipped
+  assert.equal(read.bestStreak, 2);
+  assert.equal(gym.scheduled, 3);
+  assert.equal(gym.bestStreak, 1); // 12-07 done, 12-08 partial breaks it
+});
+
+test('archived habits only count days that have a record', () => {
+  const archived = habit({ id: 'old', isArchived: true });
+  const pts = buildDaySeries('2026-12-07', '2026-12-08', { ...data, habits: [archived], occurrences: [occ('old', '2026-12-07', 'completed')] });
+  assert.equal(pts[0].habitsScheduled, 1);
+  assert.equal(pts[1].habitsScheduled, 0);
+});
+
+test('goalPace', () => {
+  assert.deepEqual(goalPace('2026-12-01', '2026-12-31', 50, '2026-12-16').status, 'on_track'); // expected 50
+  assert.equal(goalPace('2026-12-01', '2026-12-31', 80, '2026-12-16').status, 'ahead');
+  assert.equal(goalPace('2026-12-01', '2026-12-31', 38, '2026-12-16').status, 'behind');
+  assert.equal(goalPace('2026-12-01', '2026-12-31', 10, '2026-12-16').status, 'at_risk');
+  assert.equal(goalPace('2026-12-01', '2026-12-31', 100, '2026-12-05').status, 'done');
+  assert.equal(goalPace('2026-12-10', '2026-12-31', 0, '2026-12-01').expectedPercent, 0);
+});
+
+test('rescheduleStats counts entries inside the range by reason', () => {
+  const at = localIso(2026, 12, 10, 9);
+  const stats = rescheduleStats(
+    [
+      { rescheduleHistory: [{ to: 'x', reason: 'no_time', at }, { to: 'y', reason: 'no_time', at }, { to: 'z', at }] },
+      { rescheduleHistory: [{ to: 'q', reason: 'blocked', at: localIso(2026, 11, 1, 9) }] },
+    ],
+    '2026-12-01', '2026-12-31',
+  );
+  assert.equal(stats.count, 3);
+  assert.equal(stats.topReason, 'no_time');
+  assert.equal(stats.byReason.unspecified, 1);
+});
+=== END FILE ===
+
+=== FILE: src/dev/motionProbe.ts ===
+// Load from main.tsx only when the URL has ?probe, for example:
+// if (new URLSearchParams(window.location.search).has('probe')) {
+//   const routes = ['#/today', '#/plan', '#/plan/calendar', '#/tasks', '#/habits', '#/goals', '#/progress', '#/progress/reviews'];
+//   import('./dev/motionProbe').then((m) => setTimeout(() => m.runMotionProbe(routes), 2500));
+// }
+// Dev-only smoothness probe. Open the app with ?probe=1 and read the table in the console.
+export async function runMotionProbe(routes: string[]) {
+  const frames: number[] = [];
+  const longTasks: number[] = [];
+  let cls = 0;
+  let running = true;
+  let last = performance.now();
+
+  const lt = new PerformanceObserver((list) => list.getEntries().forEach((e) => longTasks.push(e.duration)));
+  const ls = new PerformanceObserver((list) =>
+    list.getEntries().forEach((e) => {
+      const shift = e as PerformanceEntry & { value: number; hadRecentInput: boolean };
+      if (!shift.hadRecentInput) cls += shift.value;
+    }),
+  );
+  try { lt.observe({ type: 'longtask' }); } catch { /* not supported */ }
+  try { ls.observe({ type: 'layout-shift' }); } catch { /* not supported */ }
+
+  const tick = (t: number) => {
+    frames.push(t - last);
+    last = t;
+    if (running) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (const r of routes) {
+      window.location.hash = r;
+      await new Promise((res) => setTimeout(res, 700));
+    }
+  }
+  running = false;
+  lt.disconnect();
+  ls.disconnect();
+
+  const sorted = [...frames].sort((a, b) => a - b);
+  const avg = frames.reduce((a, b) => a + b, 0) / frames.length;
+  const result = {
+    frames: frames.length,
+    avgFps: +(1000 / avg).toFixed(1),
+    p95FrameMs: +sorted[Math.floor(sorted.length * 0.95)].toFixed(1),
+    maxFrameMs: +sorted[sorted.length - 1].toFixed(1),
+    longTasks: longTasks.length,
+    maxLongTaskMs: Math.round(Math.max(0, ...longTasks)),
+    layoutShift: +cls.toFixed(3),
+  };
+  console.table(result);
+  return result;
+}
+=== END FILE ===

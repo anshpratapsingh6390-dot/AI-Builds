@@ -138,12 +138,12 @@ export const GoalRetryModal: React.FC<GoalRetryModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-neutral-900 border border-neutral-800 rounded-3xl w-full max-w-xl max-h-[90vh] overflow-y-auto shadow-2xl flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70">
+      <div className="sheet-in bg-neutral-900 border border-neutral-800 rounded-3xl w-full max-w-xl max-h-[90vh] overflow-y-auto shadow-2xl flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-neutral-800 sticky top-0 bg-neutral-900/95 backdrop-blur-md z-10">
+        <div className="flex items-center justify-between p-6 border-b border-neutral-800 sticky top-0 bg-neutral-900 z-10">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-600/20 text-indigo-400 flex items-center justify-center border border-indigo-500/30">
+            <div className="w-10 h-10 rounded-2xl bg-brand-600/20 text-brand-400 flex items-center justify-center border border-brand-500/30">
               <RotateCcw className="w-5 h-5" />
             </div>
             <div>
@@ -172,8 +172,8 @@ export const GoalRetryModal: React.FC<GoalRetryModalProps> = ({
 
           {/* Previous Attempt Summary Card */}
           <div className="p-4 rounded-2xl bg-neutral-950 border border-neutral-800/80 space-y-2">
-            <div className="text-[10px] uppercase font-bold tracking-wider text-neutral-500">
-              Original Attempt History (Preserved)
+            <div className="text-xs font-medium text-neutral-400">
+              Original attempt history (preserved)
             </div>
             <div className="flex items-center justify-between text-xs text-neutral-300">
               <span className="font-semibold text-neutral-200">{goal.title}</span>
@@ -195,7 +195,7 @@ export const GoalRetryModal: React.FC<GoalRetryModalProps> = ({
               required
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-brand-500"
             />
           </div>
 
@@ -210,7 +210,7 @@ export const GoalRetryModal: React.FC<GoalRetryModalProps> = ({
                 required
                 value={newStartDate}
                 onChange={(e) => setNewStartDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
+                className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-brand-500"
               />
             </div>
 
@@ -223,7 +223,7 @@ export const GoalRetryModal: React.FC<GoalRetryModalProps> = ({
                 required
                 value={newDeadline}
                 onChange={(e) => setNewDeadline(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500"
+                className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-brand-500"
               />
             </div>
           </div>
@@ -264,7 +264,7 @@ export const GoalRetryModal: React.FC<GoalRetryModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setNewTargetValue(goal.targetValue)}
-                  className="text-[10px] text-indigo-400 hover:underline"
+                  className="text-[10px] text-brand-400 hover:underline"
                 >
                   Full Target ({goal.targetValue})
                 </button>
@@ -286,7 +286,7 @@ export const GoalRetryModal: React.FC<GoalRetryModalProps> = ({
               required
               value={newTargetValue}
               onChange={(e) => setNewTargetValue(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-indigo-500 font-mono"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-100 text-xs outline-none focus:border-brand-500 font-mono"
             />
           </div>
 
@@ -301,7 +301,7 @@ export const GoalRetryModal: React.FC<GoalRetryModalProps> = ({
                 type="checkbox"
                 checked={carryForwardTasks}
                 onChange={(e) => setCarryForwardTasks(e.target.checked)}
-                className="w-4 h-4 rounded bg-neutral-900 border-neutral-700 text-indigo-600 focus:ring-0 cursor-pointer"
+                className="w-4 h-4 rounded bg-neutral-900 border-neutral-700 text-brand-600 focus:ring-0 cursor-pointer"
               />
               <span>Carry forward uncompleted linked tasks to new attempt</span>
             </label>
@@ -311,7 +311,7 @@ export const GoalRetryModal: React.FC<GoalRetryModalProps> = ({
                 type="checkbox"
                 checked={carryForwardBlocks}
                 onChange={(e) => setCarryForwardBlocks(e.target.checked)}
-                className="w-4 h-4 rounded bg-neutral-900 border-neutral-700 text-indigo-600 focus:ring-0 cursor-pointer"
+                className="w-4 h-4 rounded bg-neutral-900 border-neutral-700 text-brand-600 focus:ring-0 cursor-pointer"
               />
               <span>Carry forward uncompleted Daily Planner activities to new attempt</span>
             </label>
@@ -328,7 +328,7 @@ export const GoalRetryModal: React.FC<GoalRetryModalProps> = ({
             </button>
             <button
               type="submit"
-              className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md shadow-indigo-950 transition-colors"
+              className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white text-xs font-bold shadow-md shadow-brand-950 transition-colors"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Launch New Attempt</span>

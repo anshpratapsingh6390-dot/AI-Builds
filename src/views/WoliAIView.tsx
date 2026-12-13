@@ -81,20 +81,15 @@ export const WoliAIView: React.FC<WoliAIViewProps> = ({ onNavigate }) => {
   return (
     <div className="flex flex-col h-[calc(100vh-7rem)] max-w-5xl mx-auto gap-3">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-neutral-900 border border-neutral-800 shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-panel bg-surface border border-line shrink-0">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center text-white shrink-0">
-            <Sparkles className="w-5 h-5" />
+          <div className="w-9 h-9 rounded-control bg-brand-950 border border-brand-400/30 flex items-center justify-center text-brand-400 shrink-0">
+            <Sparkles className="w-4 h-4" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base sm:text-lg font-bold text-neutral-100">WOLI AI Agent</h1>
-              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-indigo-600/20 text-indigo-300 border border-indigo-500/30">
-                Gemini 4
-              </span>
-            </div>
-            <p className="text-xs text-neutral-400">
-              Workspace-aware multi-step agent • English, Hindi &amp; Hinglish • Tip: Press Ctrl/⌘+J on any screen
+            <h1 className="font-display text-lg font-semibold text-ink">Assistant</h1>
+            <p className="text-xs text-ink-soft">
+              Plan your day, move tasks, or check progress. Press Ctrl/⌘+J from any screen.
             </p>
           </div>
         </div>
@@ -103,7 +98,7 @@ export const WoliAIView: React.FC<WoliAIViewProps> = ({ onNavigate }) => {
           <select
             value={speechLang}
             onChange={(e) => setSpeechLang(e.target.value)}
-            className="px-2.5 py-1.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-300 text-xs focus:outline-none focus:border-indigo-500"
+            className="px-2.5 py-1.5 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-300 text-xs focus:outline-none focus:border-brand-500"
             title="Speech Recognition Language"
             aria-label="Speech Recognition Language"
           >
@@ -129,72 +124,72 @@ export const WoliAIView: React.FC<WoliAIViewProps> = ({ onNavigate }) => {
         <button
           type="button"
           onClick={() => handleNavigate('planner')}
-          className="min-w-[145px] sm:min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-indigo-500/40 text-left transition-colors cursor-pointer shrink-0"
+          className="min-w-[145px] sm:min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-control bg-surface border border-line hover:border-brand-400/50 text-left transition-colors cursor-pointer shrink-0"
         >
           <div className="min-w-0">
-            <div className="text-[10px] uppercase tracking-wider text-neutral-500 font-semibold flex items-center gap-1">
-              <Calendar className="w-3 h-3 text-indigo-400" />
-              <span>Planner ({selectedDate})</span>
+            <div className="text-xs text-ink-soft flex items-center gap-1">
+              <Calendar className="w-3 h-3 text-brand-400" />
+              <span>Plan ({selectedDate})</span>
             </div>
-            <div className="text-xs font-bold text-neutral-100 mt-0.5">{liveMetrics.selectedBlocks} scheduled blocks</div>
+            <div className="text-xs font-semibold text-ink tnum mt-0.5">{liveMetrics.selectedBlocks} scheduled blocks</div>
           </div>
-          <ArrowUpRight className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+          <ArrowUpRight className="w-3.5 h-3.5 text-ink-soft shrink-0" />
         </button>
 
         <button
           type="button"
           onClick={() => handleNavigate('timer')}
-          className="min-w-[145px] sm:min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-indigo-500/40 text-left transition-colors cursor-pointer shrink-0"
+          className="min-w-[145px] sm:min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-control bg-surface border border-line hover:border-brand-400/50 text-left transition-colors cursor-pointer shrink-0"
         >
           <div className="min-w-0">
-            <div className="text-[10px] uppercase tracking-wider text-neutral-500 font-semibold flex items-center gap-1">
+            <div className="text-xs text-ink-soft flex items-center gap-1">
               <Clock className="w-3 h-3 text-emerald-400" />
-              <span>Working Time</span>
+              <span>Time tracked</span>
             </div>
-            <div className="text-xs font-bold text-neutral-100 mt-0.5">
-              {liveMetrics.tracked} <span className="text-neutral-500 font-normal">/ {liveMetrics.planned}</span>
+            <div className="text-xs font-semibold text-ink tnum mt-0.5">
+              {liveMetrics.tracked} <span className="text-ink-soft font-normal">/ {liveMetrics.planned}</span>
             </div>
           </div>
-          <ArrowUpRight className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+          <ArrowUpRight className="w-3.5 h-3.5 text-ink-soft shrink-0" />
         </button>
 
         <button
           type="button"
           onClick={() => handleNavigate('tasks')}
-          className="min-w-[135px] sm:min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-indigo-500/40 text-left transition-colors cursor-pointer shrink-0"
+          className="min-w-[135px] sm:min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-control bg-surface border border-line hover:border-brand-400/50 text-left transition-colors cursor-pointer shrink-0"
         >
           <div className="min-w-0">
-            <div className="text-[10px] uppercase tracking-wider text-neutral-500 font-semibold flex items-center gap-1">
+            <div className="text-xs text-ink-soft flex items-center gap-1">
               <CheckSquare className="w-3 h-3 text-amber-400" />
-              <span>Pending Tasks</span>
+              <span>Open tasks</span>
             </div>
-            <div className="text-xs font-bold text-neutral-100 mt-0.5">{liveMetrics.pendingTasks} remaining</div>
+            <div className="text-xs font-semibold text-ink tnum mt-0.5">{liveMetrics.pendingTasks} remaining</div>
           </div>
-          <ArrowUpRight className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+          <ArrowUpRight className="w-3.5 h-3.5 text-ink-soft shrink-0" />
         </button>
 
         <button
           type="button"
           onClick={() => handleNavigate('goals')}
-          className="min-w-[130px] sm:min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-neutral-900 border border-neutral-800 hover:border-indigo-500/40 text-left transition-colors cursor-pointer shrink-0"
+          className="min-w-[130px] sm:min-w-0 flex items-center justify-between gap-2 px-3 py-2 rounded-control bg-surface border border-line hover:border-brand-400/50 text-left transition-colors cursor-pointer shrink-0"
         >
           <div className="min-w-0">
-            <div className="text-[10px] uppercase tracking-wider text-neutral-500 font-semibold flex items-center gap-1">
-              <Target className="w-3 h-3 text-violet-400" />
-              <span>Active Goals</span>
+            <div className="text-xs text-ink-soft flex items-center gap-1">
+              <Target className="w-3 h-3 text-brand-400" />
+              <span>Active goals</span>
             </div>
-            <div className="text-xs font-bold text-neutral-100 mt-0.5">{liveMetrics.activeGoals} active</div>
+            <div className="text-xs font-semibold text-ink tnum mt-0.5">{liveMetrics.activeGoals} active</div>
           </div>
-          <ArrowUpRight className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+          <ArrowUpRight className="w-3.5 h-3.5 text-ink-soft shrink-0" />
         </button>
       </div>
 
       {/* Missing API Key Notice if detected */}
       {geminiStatus.checked && !geminiStatus.configured && (
-        <div className="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2 shrink-0">
+        <div className="px-4 py-2.5 rounded-control bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2 shrink-0">
           <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
           <span>
-            Server <code>GEMINI_API_KEY</code> is not configured yet. Configure it in AI Studio Secrets to activate live Gemini 4 agent reasoning.
+            Assistant is offline because <code>GEMINI_API_KEY</code> is not configured on the server.
           </span>
         </div>
       )}
@@ -218,15 +213,15 @@ export const WoliAIView: React.FC<WoliAIViewProps> = ({ onNavigate }) => {
         {/* Contextual Starter Prompt Grid on Fresh Chat */}
         {showStarterPrompts && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 max-w-2xl">
-            {contextualSuggestions.map((prompt, idx) => (
+            {contextualSuggestions.map((prompt) => (
               <button
-                key={idx}
+                key={prompt}
                 type="button"
                 onClick={() => sendMessage(prompt)}
-                className="p-3 rounded-xl bg-neutral-900 hover:bg-neutral-850 border border-neutral-800 hover:border-indigo-500/50 text-left text-xs text-neutral-200 transition-colors cursor-pointer flex items-start justify-between gap-2"
+                className="p-3 rounded-xl bg-neutral-900 hover:bg-neutral-850 border border-neutral-800 hover:border-brand-500/50 text-left text-xs text-neutral-200 transition-colors cursor-pointer flex items-start justify-between gap-2"
               >
                 <span className="leading-snug">{prompt}</span>
-                <Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" />
+                <Sparkles className="w-3.5 h-3.5 text-brand-400 shrink-0 mt-0.5" />
               </button>
             ))}
           </div>
@@ -244,7 +239,7 @@ export const WoliAIView: React.FC<WoliAIViewProps> = ({ onNavigate }) => {
           onThinkingModeChange={setThinkingMode}
           onSend={sendMessage}
           onStop={stopGeneration}
-          placeholder='Ask Gemini 4 to plan your day, sync goals, analyze productivity, or run multi-step commands... (Enter to send)'
+          placeholder='Ask Assistant to plan your day, move tasks, or check your progress... (Enter to send)'
         />
       </div>
     </div>

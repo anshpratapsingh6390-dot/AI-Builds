@@ -1,28 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Calendar as CalendarIcon,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  CheckCircle2,
-  Repeat,
-  Target,
-  Sparkles,
-  ArrowRight,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight, ArrowRight } from 'lucide-react';
 import { useLifeOS } from '../context/LifeOSContext';
-import {
-  addDays,
-  formatDateIso,
-  formatDuration,
-  getDaysInMonth,
-  getEndOfWeek,
-  getStartOfWeek,
-  getTodayDateString,
-  parseDate,
-} from '../utils/dateUtils';
+import { formatDuration, getTodayDateString, parseDate } from '../utils/dateUtils';
 import { calculateCreditedWorkingTime } from '../utils/rules';
-import { ViewType } from '../components/AppSidebar';
+import { buildMonthReport } from '../design/analytics';
+import { TideMonth } from '../design/TideGrid';
+import { formatShortDayHint } from '../design/uiHelpers';
+import type { ViewType } from '../components/AppSidebar';
 
 interface CalendarViewProps {
   onNavigate: (view: ViewType) => void;
@@ -35,6 +19,7 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({ onNavigat
     occurrences,
     scheduleBlocks,
     timeSessions,
+    settings,
     selectedDate,
     setSelectedDate,
   } = useLifeOS();
@@ -49,6 +34,17 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({ onNavigat
   }, [selectedDate]);
 
   const todayStr = getTodayDateString();
+  const monthIso = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
+
+  const monthReport = useMemo(
+    () =>
+      buildMonthReport(
+        monthIso,
+        { tasks, habits, occurrences, scheduleBlocks, timeSessions },
+        todayStr
+      ),
+    [monthIso, todayStr, tasks, habits, occurrences, scheduleBlocks, timeSessions]
+  );
 
   const handlePrevMonth = () => {
     if (currentMonth === 0) {
@@ -75,261 +71,143 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({ onNavigat
     setSelectedDate(todayStr);
   };
 
-  // Month days array (memoized per year/month)
-  const monthDays = useMemo(() => getDaysInMonth(currentYear, currentMonth), [currentYear, currentMonth]);
-  const firstDayIndex = monthDays[0].getDay(); // 0 is Sunday, 1 is Monday
-  const offset = (firstDayIndex + 6) % 7;
-
-  // Precompute cell summaries for all days in the visible month (avoids 31x full-table scans on day selection)
-  const monthCellSummaryMap = useMemo(() => {
-    const taskCountByDate = new Map<string, number>();
-    for (const t of tasks) {
-      if (t.dueDate) taskCountByDate.set(t.dueDate, (taskCountByDate.get(t.dueDate) || 0) + 1);
+  const handleSelectDate = (date: string) => {
+    if (date === selectedDate) {
+      onNavigate('planner');
+    } else {
+      setSelectedDate(date);
     }
+  };
 
-    const blockCountByDate = new Map<string, number>();
-    for (const b of scheduleBlocks) {
-      blockCountByDate.set(b.date, (blockCountByDate.get(b.date) || 0) + 1);
-    }
-
-    const occCountByDate = new Map<string, number>();
-    for (const o of occurrences) {
-      if (o.status === 'completed') {
-        occCountByDate.set(o.date, (occCountByDate.get(o.date) || 0) + 1);
-      }
-    }
-
-    const summary = new Map<
-      string,
-      { taskCount: number; blockCount: number; occCount: number; minutes: number }
-    >();
-    for (const d of monthDays) {
-      const dStr = formatDateIso(d);
-      const taskCount = taskCountByDate.get(dStr) || 0;
-      const blockCount = blockCountByDate.get(dStr) || 0;
-      const occCount = occCountByDate.get(dStr) || 0;
-      const minutes = calculateCreditedWorkingTime(dStr, scheduleBlocks, timeSessions, tasks).totalTrackedMinutes;
-      summary.set(dStr, { taskCount, blockCount, occCount, minutes });
-    }
-    return summary;
-  }, [monthDays, tasks, scheduleBlocks, occurrences, timeSessions]);
-
-  // Selected date details (memoized)
-  const { selTasks, selBlocks, selOccurrences, selSessions, selTrackedMinutes } = useMemo(
+  const { selTasks, selBlocks, selOccurrences, selTrackedMinutes } = useMemo(
     () => ({
-      selTasks: tasks.filter((t) => t.dueDate === selectedDate),
-      selBlocks: scheduleBlocks.filter((b) => b.date === selectedDate),
+      selTasks: tasks.filter((t) => t.dueDate === selectedDate && t.status !== 'cancelled'),
+      selBlocks: scheduleBlocks
+        .filter((b) => b.date === selectedDate && b.status !== 'cancelled')
+        .sort((a, b) => a.startTime.localeCompare(b.startTime)),
       selOccurrences: occurrences.filter((o) => o.date === selectedDate),
-      selSessions: timeSessions.filter((s) => s.startTime.startsWith(selectedDate)),
-      selTrackedMinutes: calculateCreditedWorkingTime(selectedDate, scheduleBlocks, timeSessions, tasks).totalTrackedMinutes,
+      selTrackedMinutes: calculateCreditedWorkingTime(selectedDate, scheduleBlocks, timeSessions, tasks)
+        .totalTrackedMinutes,
     }),
     [selectedDate, tasks, scheduleBlocks, occurrences, timeSessions]
   );
 
   const monthName = useMemo(
     () =>
-      new Date(currentYear, currentMonth, 1).toLocaleDateString('en-US', {
+      new Date(currentYear, currentMonth, 1).toLocaleDateString('en-GB', {
         month: 'long',
         year: 'numeric',
       }),
     [currentYear, currentMonth]
   );
 
+  const completedHabits = selOccurrences.filter((o) => o.status === 'completed').length;
+
   return (
-    <div className="space-y-6 pb-12 animate-in fade-in duration-200">
-      {/* Top Header */}
+    <div className="space-y-6 pb-12">
+      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-400">
-            <CalendarIcon className="w-3.5 h-3.5" />
-            <span>Master Timeline & Historical Archive</span>
-          </div>
-          <h1 className="text-2xl font-extrabold text-neutral-100 mt-0.5">Calendar & History</h1>
-          <p className="text-xs text-neutral-400">
-            Browse any year or past date. Preserves completed tasks, time logs, and habits indefinitely.
+        <div className="space-y-1">
+          <h1 className="font-display text-[28px] sm:text-[34px] font-semibold tracking-tight text-ink leading-tight">
+            Calendar
+          </h1>
+          <p className="text-[15px] text-ink-soft">
+            Select a day to inspect it, or select it again to open the day planner.
           </p>
         </div>
 
-        {/* Month Navigator Controls */}
         <div className="flex items-center gap-2 self-start sm:self-auto">
-          <div className="flex items-center gap-1 bg-neutral-900 border border-neutral-800 rounded-xl p-1 text-xs">
+          <div className="inline-flex items-center gap-1 rounded-control border border-line bg-panel p-1">
             <button
+              type="button"
               onClick={handlePrevMonth}
-              className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800"
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-chip text-ink-soft hover:text-ink hover:bg-rail transition-colors"
               aria-label="Previous month"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
             <button
+              type="button"
               onClick={handleTodayMonth}
-              className="px-2.5 py-1 text-xs font-semibold text-neutral-200 hover:text-white hover:bg-neutral-800 rounded-lg"
+              className="min-h-[36px] px-3 text-xs font-medium text-ink hover:bg-rail rounded-chip transition-colors"
             >
               Today
             </button>
             <button
+              type="button"
               onClick={handleNextMonth}
-              className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800"
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-chip text-ink-soft hover:text-ink hover:bg-rail transition-colors"
               aria-label="Next month"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
-          <span className="text-sm font-bold text-neutral-100 px-2">{monthName}</span>
+          <span className="font-display text-base font-semibold text-ink pl-1 tnum">
+            {monthName}
+          </span>
         </div>
       </div>
 
-      {/* Main Grid: Calendar Month Grid & Selected Date Agenda Drawer */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 spans: Month Calendar Grid */}
-        <div className="lg:col-span-2 p-5 rounded-2xl bg-neutral-900/90 border border-neutral-800 space-y-4">
-          {/* Weekday headers */}
-          <div className="grid grid-cols-7 gap-2 text-center text-xs font-semibold uppercase tracking-wider text-neutral-400 pb-2 border-b border-neutral-800">
-            <span>Mon</span>
-            <span>Tue</span>
-            <span>Wed</span>
-            <span>Thu</span>
-            <span>Fri</span>
-            <span>Sat</span>
-            <span>Sun</span>
-          </div>
-
-          {/* Month days cells */}
-          <div className="grid grid-cols-7 gap-2">
-            {/* Blank offset tiles */}
-            {Array.from({ length: offset }, (_, i) => (
-              <div key={`blank-${i}`} className="min-h-[85px] rounded-xl bg-neutral-950/20 opacity-30" />
-            ))}
-
-            {monthDays.map((d) => {
-              const dStr = formatDateIso(d);
-              const isToday = dStr === todayStr;
-              const isSelected = dStr === selectedDate;
-              const cell = monthCellSummaryMap.get(dStr);
-              const dayTaskCount = cell?.taskCount || 0;
-              const dayBlockCount = cell?.blockCount || 0;
-              const dayOccCount = cell?.occCount || 0;
-              const dayMinutes = cell?.minutes || 0;
-
-              return (
-                <div
-                  key={dStr}
-                  onClick={() => setSelectedDate(dStr)}
-                  className={`min-h-[85px] p-2 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
-                    isSelected
-                      ? 'bg-neutral-850 border-indigo-500 shadow-sm shadow-indigo-950'
-                      : isToday
-                      ? 'bg-neutral-900/90 border-indigo-500/40'
-                      : 'bg-neutral-950/60 border-neutral-850 hover:border-neutral-700 hover:bg-neutral-900/60'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span
-                      className={`text-xs font-mono font-bold w-6 h-6 rounded-md flex items-center justify-center ${
-                        isToday
-                          ? 'bg-indigo-600 text-white'
-                          : isSelected
-                          ? 'text-indigo-400'
-                          : 'text-neutral-300'
-                      }`}
-                    >
-                      {d.getDate()}
-                    </span>
-
-                    {dayMinutes > 0 && (
-                      <span className="text-[10px] font-mono text-sky-400">
-                        {formatDuration(dayMinutes)}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Day activity dots/pills */}
-                  <div className="space-y-1 mt-1">
-                    {dayTaskCount > 0 && (
-                      <div className="flex items-center gap-1 text-[10px] text-neutral-400 truncate">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                        <span>{dayTaskCount} tasks</span>
-                      </div>
-                    )}
-                    {dayOccCount > 0 && (
-                      <div className="flex items-center gap-1 text-[10px] text-neutral-400 truncate">
-                        <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 shrink-0" />
-                        <span>{dayOccCount} habits</span>
-                      </div>
-                    )}
-                    {dayBlockCount > 0 && (
-                      <div className="flex items-center gap-1 text-[10px] text-neutral-400 truncate">
-                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
-                        <span>{dayBlockCount} blocks</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+      {/* Main 2-column grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,680px)_minmax(260px,340px)] gap-8 items-start">
+        {/* Left: TideMonth */}
+        <div className="space-y-3">
+          <TideMonth
+            points={monthReport.points}
+            today={todayStr}
+            weekStartDay={settings.weekStartDay}
+            selectedDate={selectedDate}
+            onSelect={handleSelectDate}
+          />
+          <p className="text-xs text-ink-soft">
+            Water level shows the share of each day's plan finished. Empty outline means nothing planned.
+          </p>
         </div>
 
-        {/* Right 1 span: Selected Date Inspector */}
-        <div className="p-5 rounded-2xl bg-neutral-900/90 border border-neutral-800 space-y-4">
-          <div className="flex items-center justify-between">
+        {/* Right: Selected Day Inspector */}
+        <aside className="space-y-5 lg:border-l lg:border-line lg:pl-7">
+          <div className="flex items-center justify-between gap-2">
             <div>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
-                Date Inspector
-              </span>
-              <h3 className="text-base font-bold text-neutral-100 mt-0.5">{selectedDate}</h3>
+              <h2 className="font-display text-lg font-semibold text-ink">
+                {formatShortDayHint(selectedDate)}
+              </h2>
+              <p className="text-xs text-ink-soft tnum">
+                {formatDuration(selTrackedMinutes)} tracked · {completedHabits} habits kept
+              </p>
             </div>
             <button
+              type="button"
               onClick={() => onNavigate('planner')}
-              className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 flex items-center gap-1"
+              className="min-h-[36px] inline-flex items-center gap-1 text-xs font-medium text-brand-400 hover:underline shrink-0"
             >
-              Open Planner <ArrowRight className="w-3.5 h-3.5" />
+              <span>Open day</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          {/* Quick summary for selected date */}
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <div className="p-3 rounded-xl bg-neutral-950 border border-neutral-850">
-              <span className="text-neutral-500 block text-[10px] uppercase font-semibold">Tracked Time</span>
-              <span className="text-sm font-bold text-sky-400 font-mono mt-0.5 block">
-                {formatDuration(selTrackedMinutes)}
-              </span>
-            </div>
-            <div className="p-3 rounded-xl bg-neutral-950 border border-neutral-850">
-              <span className="text-neutral-500 block text-[10px] uppercase font-semibold">Habits Done</span>
-              <span className="text-sm font-bold text-indigo-400 font-mono mt-0.5 block">
-                {selOccurrences.filter((o) => o.status === 'completed').length} finished
-              </span>
-            </div>
-          </div>
-
-          {/* Scheduled Blocks on Date */}
+          {/* Blocks */}
           <div className="space-y-2">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400">
-              Scheduled Blocks ({selBlocks.length})
-            </h4>
+            <h3 className="text-sm font-semibold text-ink">
+              Planned blocks ({selBlocks.length})
+            </h3>
             {selBlocks.length === 0 ? (
-              <p className="text-xs text-neutral-500 italic">No schedule blocks on this date.</p>
+              <p className="text-xs text-ink-soft">No blocks planned for this day.</p>
             ) : (
-              <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+              <div className="divide-y divide-line border-t border-b border-line">
                 {selBlocks.map((b) => (
-                  <div
-                    key={b.id}
-                    className="p-2.5 rounded-lg bg-neutral-950/70 border border-neutral-850 text-xs flex justify-between items-center"
-                  >
-                    <div>
-                      <span className="font-semibold text-neutral-200">{b.title}</span>
-                      <span className="text-[10px] text-neutral-500 block">
-                        {b.startTime} - {b.endTime}
+                  <div key={b.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <span className="block font-medium text-ink truncate">{b.title}</span>
+                      <span className="text-ink-soft tnum">
+                        {b.startTime}–{b.endTime}
                       </span>
                     </div>
                     <span
-                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
-                        b.status === 'completed'
-                          ? 'bg-emerald-500/20 text-emerald-400'
-                          : 'bg-neutral-800 text-neutral-400'
+                      className={`shrink-0 font-medium ${
+                        b.status === 'completed' ? 'text-emerald-400' : 'text-ink-soft'
                       }`}
                     >
-                      {b.status}
+                      {b.status === 'completed' ? 'Done' : b.status === 'in_progress' ? 'In progress' : 'Planned'}
                     </span>
                   </div>
                 ))}
@@ -337,34 +215,31 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({ onNavigat
             )}
           </div>
 
-          {/* Tasks Due on Date */}
-          <div className="space-y-2 pt-2 border-t border-neutral-850">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400">
-              Tasks Due ({selTasks.length})
-            </h4>
+          {/* Tasks */}
+          <div className="space-y-2">
+            <h3 className="text-sm font-semibold text-ink">
+              Tasks due ({selTasks.length})
+            </h3>
             {selTasks.length === 0 ? (
-              <p className="text-xs text-neutral-500 italic">No tasks due on this date.</p>
+              <p className="text-xs text-ink-soft">No tasks due on this day.</p>
             ) : (
-              <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+              <div className="divide-y divide-line border-t border-b border-line">
                 {selTasks.map((t) => (
-                  <div
-                    key={t.id}
-                    className="p-2.5 rounded-lg bg-neutral-950/70 border border-neutral-850 text-xs flex justify-between items-center"
-                  >
+                  <div key={t.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
                     <span
-                      className={`font-semibold ${
-                        t.status === 'completed' ? 'line-through text-neutral-500' : 'text-neutral-200'
+                      className={`truncate ${
+                        t.status === 'completed' ? 'line-through text-ink-soft' : 'text-ink font-medium'
                       }`}
                     >
                       {t.title}
                     </span>
-                    <span className="text-[10px] text-neutral-400">{t.priority}</span>
+                    <span className="text-ink-soft shrink-0 capitalize">{t.priority}</span>
                   </div>
                 ))}
               </div>
             )}
           </div>
-        </div>
+        </aside>
       </div>
     </div>
   );

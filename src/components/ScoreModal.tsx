@@ -48,22 +48,26 @@ export const ScoreModal: React.FC<ScoreModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70"
+      onClick={onClose}
+    >
       <div
-        className="w-full max-w-lg bg-neutral-900 border border-neutral-800 rounded-2xl p-6 shadow-2xl space-y-5 overflow-y-auto max-h-[90vh]"
+        className="surface sheet-in w-full max-w-lg p-6 space-y-5 overflow-y-auto max-h-[90vh]"
         role="dialog"
         aria-labelledby="score-modal-title"
+        onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+            <div className="p-2 rounded-xl bg-brand-500/10 text-brand-400 border border-brand-500/20">
               <Sliders className="w-5 h-5" />
             </div>
             <div>
-              <h3 id="score-modal-title" className="text-lg font-bold text-neutral-100">
-                Productivity Score Intelligence
+              <h3 id="score-modal-title" className="font-display text-lg font-semibold text-ink">
+                Day score breakdown
               </h3>
-              <p className="text-xs text-neutral-400">Formula transparency & component breakdown</p>
+              <p className="text-xs text-ink-soft">How your daily level is weighted</p>
             </div>
           </div>
           <button
@@ -78,10 +82,10 @@ export const ScoreModal: React.FC<ScoreModalProps> = ({
         {/* Score Card */}
         <div className="p-5 rounded-xl bg-neutral-950 border border-neutral-800 flex items-center justify-between">
           <div>
-            <span className="text-xs font-semibold text-neutral-400 uppercase tracking-wider">
-              Calculated Score
+            <span className="text-xs font-medium text-ink-soft">
+              Calculated score
             </span>
-            <div className="text-3xl font-extrabold text-neutral-100 mt-0.5">
+            <div className="font-display text-3xl font-semibold text-ink tnum mt-0.5">
               {score !== null ? `${score}/100` : 'Insufficient Data'}
             </div>
             <p className="text-xs text-neutral-500 mt-1">
@@ -105,8 +109,8 @@ export const ScoreModal: React.FC<ScoreModalProps> = ({
 
         {/* Components Breakdown */}
         <div>
-          <h4 className="text-xs font-semibold text-neutral-400 uppercase tracking-wider mb-2">
-            Component Breakdown
+          <h4 className="text-xs font-semibold text-ink-soft mb-2">
+            Component breakdown
           </h4>
           <div className="space-y-2.5">
             {breakdown.map((item) => (
@@ -136,8 +140,8 @@ export const ScoreModal: React.FC<ScoreModalProps> = ({
         {/* Weight Customizer */}
         <div className="p-4 rounded-xl bg-neutral-950 border border-neutral-800 space-y-4">
           <div className="flex items-center justify-between">
-            <h4 className="text-xs font-semibold text-neutral-300 uppercase tracking-wider">
-              Adjust Formula Weights
+            <h4 className="text-xs font-semibold text-ink">
+              Adjust weights
             </h4>
             <span
               className={`text-xs font-bold px-2 py-0.5 rounded-md ${
@@ -163,7 +167,7 @@ export const ScoreModal: React.FC<ScoreModalProps> = ({
                 step="5"
                 value={taskW}
                 onChange={(e) => setTaskW(Number(e.target.value))}
-                className="w-full accent-indigo-500 cursor-pointer"
+                className="w-full accent-brand-500 cursor-pointer"
               />
             </div>
 
@@ -179,7 +183,7 @@ export const ScoreModal: React.FC<ScoreModalProps> = ({
                 step="5"
                 value={habitW}
                 onChange={(e) => setHabitW(Number(e.target.value))}
-                className="w-full accent-indigo-500 cursor-pointer"
+                className="w-full accent-brand-500 cursor-pointer"
               />
             </div>
 
@@ -195,7 +199,7 @@ export const ScoreModal: React.FC<ScoreModalProps> = ({
                 step="5"
                 value={schedW}
                 onChange={(e) => setSchedW(Number(e.target.value))}
-                className="w-full accent-indigo-500 cursor-pointer"
+                className="w-full accent-brand-500 cursor-pointer"
               />
             </div>
           </div>
@@ -214,7 +218,7 @@ export const ScoreModal: React.FC<ScoreModalProps> = ({
             <button
               disabled={!isValid}
               onClick={handleSaveWeights}
-              className="px-4 py-1.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white flex items-center gap-1.5 transition-colors"
+              className="px-4 py-1.5 text-xs font-semibold rounded-lg bg-brand-600 hover:bg-brand-500 disabled:opacity-40 disabled:cursor-not-allowed text-white flex items-center gap-1.5 transition-colors"
             >
               {saveSuccess ? (
                 <>
@@ -228,7 +232,7 @@ export const ScoreModal: React.FC<ScoreModalProps> = ({
         </div>
 
         <div className="flex items-start gap-2.5 p-3 rounded-xl bg-neutral-850/80 border border-neutral-800 text-xs text-neutral-400">
-          <Info className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
+          <Info className="w-4 h-4 text-brand-400 shrink-0 mt-0.5" />
           <p>
             When no activities exist for a component on a given day (e.g., zero scheduled habits), the
             system normalizes the remaining components proportionally rather than assigning a false zero.
