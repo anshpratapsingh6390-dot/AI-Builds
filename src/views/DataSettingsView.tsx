@@ -16,6 +16,7 @@ import {
   Sun,
   Moon,
   Monitor,
+  KeyRound,
 } from 'lucide-react';
 import { useLifeOS } from '../context/LifeOSContext';
 import {
@@ -30,6 +31,11 @@ import { ConfirmModal } from '../components/ConfirmModal';
 import { RestorePreviewModal } from '../components/RestorePreviewModal';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { ExportData, RestoreEntityCounts } from '../types';
+import {
+  clearStoredAiAccessCode,
+  getStoredAiAccessCode,
+  WOLI_AI_ACCESS_CODE_EVENT,
+} from '../utils/woliAiAccess';
 
 export const DataSettingsView: React.FC = () => {
   const {
@@ -90,6 +96,29 @@ export const DataSettingsView: React.FC = () => {
   } | null>(null);
   const [isRestoreModalOpen, setIsRestoreModalOpen] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
+
+  // WOLI AI local access code state
+  const [hasAiAccessCode, setHasAiAccessCode] = useState<boolean>(() => Boolean(getStoredAiAccessCode()));
+  const [aiCodeForgotten, setAiCodeForgotten] = useState(false);
+
+  useEffect(() => {
+    const syncCodeState = () => {
+      setHasAiAccessCode(Boolean(getStoredAiAccessCode()));
+    };
+    window.addEventListener(WOLI_AI_ACCESS_CODE_EVENT, syncCodeState);
+    window.addEventListener('storage', syncCodeState);
+    return () => {
+      window.removeEventListener(WOLI_AI_ACCESS_CODE_EVENT, syncCodeState);
+      window.removeEventListener('storage', syncCodeState);
+    };
+  }, []);
+
+  const handleForgetAiAccessCode = () => {
+    clearStoredAiAccessCode('forgotten');
+    setHasAiAccessCode(false);
+    setAiCodeForgotten(true);
+    setTimeout(() => setAiCodeForgotten(false), 3000);
+  };
 
   useEffect(() => {
     if (typeof navigator !== 'undefined' && navigator.storage && navigator.storage.estimate) {
@@ -373,6 +402,40 @@ export const DataSettingsView: React.FC = () => {
             <div className="flex items-center justify-between pt-2">
               <span className="text-xs text-ink-soft">Install as standalone app:</span>
               <PWAInstallButton />
+            </div>
+          </div>
+
+          {/* WOLI AI Access Code */}
+          <div className="p-6 rounded-panel bg-surface border border-line space-y-3">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-control bg-brand-950 text-brand-400 border border-brand-400/30">
+                <KeyRound className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="font-display text-base font-semibold text-ink">WOLI AI access</h2>
+                <p className="text-xs text-ink-soft">
+                  {hasAiAccessCode
+                    ? 'An access code is saved on this device for WOLI AI.'
+                    : 'No access code is currently saved on this device.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleForgetAiAccessCode}
+                className="px-4 py-2 rounded-control bg-canvas hover:bg-rail text-ink border border-line text-xs font-semibold transition-colors cursor-pointer"
+              >
+                Forget access code
+              </button>
+
+              {aiCodeForgotten && (
+                <span className="text-xs font-medium text-emerald-400 flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Access code cleared from this device</span>
+                </span>
+              )}
             </div>
           </div>
 

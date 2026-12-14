@@ -1,4 +1,9 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
+import {
+  clearStoredAiAccessCode,
+  ENTER_ACCESS_CODE_MESSAGE,
+  getAiAuthHeaders,
+} from '../utils/woliAiAccess';
 
 // Web Speech API interface declarations for TypeScript
 interface IWindow extends Window {
@@ -259,12 +264,22 @@ export function useSpeechRecognition(onFinalTranscript?: (text: string) => void)
 
               const res = await fetch('/api/woli-ai/transcribe', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...getAiAuthHeaders(),
+                },
                 body: JSON.stringify({
                   audioBase64: base64Data,
                   mimeType,
                 }),
               });
+
+              if (res.status === 401) {
+                clearStoredAiAccessCode('unauthorized');
+                setError(ENTER_ACCESS_CODE_MESSAGE);
+                setStatus('error');
+                return;
+              }
 
               if (res.ok) {
                 const data = await res.json();
@@ -277,6 +292,20 @@ export function useSpeechRecognition(onFinalTranscript?: (text: string) => void)
                   setTimeout(() => setStatus('idle'), 1500);
                   return;
                 }
+              } else {
+                const errPayload = await res.json().catch(() => ({}));
+                setError(
+                  errPayload.error ||
+                    (res.status === 503
+                      ? 'AI is turned off on this deployment'
+                      : res.status === 429
+                        ? 'Too many transcription requests. Please wait and try again.'
+                        : res.status === 413
+                          ? 'Audio recording is too large to transcribe (5 MB max).'
+                          : 'Could not transcribe audio. You can type commands in the chat input.')
+                );
+                setStatus('error');
+                return;
               }
               setStatus('idle');
             };

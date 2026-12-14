@@ -10,11 +10,20 @@ import {
 } from '../services/woliAIEngine';
 import { getTodayDateString } from '../utils/dateUtils';
 import { ViewType } from '../components/AppSidebar';
+import {
+  clearStoredAiAccessCode,
+  ENTER_ACCESS_CODE_MESSAGE,
+  getStoredAiAccessCode,
+  setStoredAiAccessCode,
+  WOLI_AI_ACCESS_CODE_EVENT,
+} from '../utils/woliAiAccess';
 
 const CHAT_STORAGE_KEY = 'woli_ai_chat_history_v2';
 
 export interface GeminiAgentStatus {
   checked: boolean;
+  enabled: boolean;
+  requiresCode: boolean;
   configured: boolean;
   model: string;
 }
@@ -32,6 +41,10 @@ interface WoliAIContextValue {
   toggleSidePanel: () => void;
   currentView: ViewType;
   geminiStatus: GeminiAgentStatus;
+  hasAccessCode: boolean;
+  accessCodePrompt: string | null;
+  saveAccessCode: (code: string) => void;
+  forgetAccessCode: () => void;
   contextualSuggestions: string[];
   sendMessage: (text: string) => Promise<void>;
   stopGeneration: () => void;
@@ -90,9 +103,13 @@ export const WoliAIProvider: React.FC<{
   const [sidePanelOpen, setSidePanelOpen] = useState(false);
   const [geminiStatus, setGeminiStatus] = useState<GeminiAgentStatus>({
     checked: false,
+    enabled: true,
+    requiresCode: true,
     configured: true,
     model: 'gemini-4-hydrogen',
   });
+  const [hasAccessCode, setHasAccessCode] = useState<boolean>(() => Boolean(getStoredAiAccessCode()));
+  const [accessCodePrompt, setAccessCodePrompt] = useState<string | null>(null);
 
   // Refs prevent stale closures & avoid re-creating callbacks on every message/context tick
   const messagesRef = useRef<AIAssistantMessage[]>(messages);
@@ -112,7 +129,27 @@ export const WoliAIProvider: React.FC<{
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  // Check Gemini 4 server status once on mount
+  // Sync access-code state across panels, voice transcription, and Settings
+  useEffect(() => {
+    const syncAccessState = (event?: Event) => {
+      const hasCode = Boolean(getStoredAiAccessCode());
+      setHasAccessCode(hasCode);
+      const reason = (event as CustomEvent<{ reason?: string }> | undefined)?.detail?.reason;
+      if (reason === 'unauthorized') {
+        setAccessCodePrompt(ENTER_ACCESS_CODE_MESSAGE);
+      } else if (hasCode || reason === 'forgotten') {
+        setAccessCodePrompt(null);
+      }
+    };
+    window.addEventListener(WOLI_AI_ACCESS_CODE_EVENT, syncAccessState);
+    window.addEventListener('storage', syncAccessState);
+    return () => {
+      window.removeEventListener(WOLI_AI_ACCESS_CODE_EVENT, syncAccessState);
+      window.removeEventListener('storage', syncAccessState);
+    };
+  }, []);
+
+  // Check WOLI AI server status once on mount (public endpoint, never exposes secrets)
   useEffect(() => {
     let active = true;
     fetch('/api/woli-ai/status')
@@ -121,6 +158,8 @@ export const WoliAIProvider: React.FC<{
         if (!active || !data) return;
         setGeminiStatus({
           checked: true,
+          enabled: Boolean(data.enabled),
+          requiresCode: data.requiresCode !== false,
           configured: Boolean(data.configured),
           model: data.model || 'gemini-4-hydrogen',
         });
@@ -185,6 +224,20 @@ export const WoliAIProvider: React.FC<{
 
   const toggleSidePanel = useCallback(() => {
     setSidePanelOpen((prev) => !prev);
+  }, []);
+
+  const saveAccessCode = useCallback((code: string) => {
+    const cleaned = code.trim();
+    if (!cleaned) return;
+    setStoredAiAccessCode(cleaned);
+    setHasAccessCode(true);
+    setAccessCodePrompt(null);
+  }, []);
+
+  const forgetAccessCode = useCallback(() => {
+    clearStoredAiAccessCode('forgotten');
+    setHasAccessCode(false);
+    setAccessCodePrompt(null);
   }, []);
 
   const stopGeneration = useCallback(() => {
@@ -267,6 +320,11 @@ export const WoliAIProvider: React.FC<{
             setActiveSteps(steps);
           },
         });
+
+        if (result.authError) {
+          setHasAccessCode(false);
+          setAccessCodePrompt(ENTER_ACCESS_CODE_MESSAGE);
+        }
 
         const aiMessage: AIAssistantMessage = {
           id: `ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -414,6 +472,10 @@ export const WoliAIProvider: React.FC<{
       toggleSidePanel,
       currentView,
       geminiStatus,
+      hasAccessCode,
+      accessCodePrompt,
+      saveAccessCode,
+      forgetAccessCode,
       contextualSuggestions,
       sendMessage,
       stopGeneration,
@@ -431,6 +493,10 @@ export const WoliAIProvider: React.FC<{
       toggleSidePanel,
       currentView,
       geminiStatus,
+      hasAccessCode,
+      accessCodePrompt,
+      saveAccessCode,
+      forgetAccessCode,
       contextualSuggestions,
       sendMessage,
       stopGeneration,

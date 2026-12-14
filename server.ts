@@ -8,11 +8,10 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import {
-  callGeminiWithRetry,
-  executeGeminiAgentTurn,
-  GEMINI_AGENT_MODEL,
-  getGeminiClient,
-} from './server/woliAgent.ts';
+  createWoliAiRouter,
+  MAX_JSON_BODY_LIMIT,
+  payloadTooLargeErrorHandler,
+} from './server/woliAiGuard.ts';
 
 import {
   getNoOpViteClientModule,
@@ -24,24 +23,24 @@ import {
 dotenv.config();
 
 process.on('unhandledRejection', (reason) => {
-  console.error('[WOLI OS Server] Unhandled promise rejection:', reason);
+  console.error('[WOLI OS Server] Unhandled promise rejection:', reason instanceof Error ? reason.message : 'Unknown rejection');
 });
 
 process.on('uncaughtException', (err) => {
-  console.error('[WOLI OS Server] Uncaught exception:', err);
+  console.error('[WOLI OS Server] Uncaught exception:', err instanceof Error ? err.message : 'Unknown error');
 });
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.set('trust proxy', 1);
+
 const httpServer = http.createServer(app);
 const PORT = parseServerPort();
 const SERVER_STARTED_AT = new Date().toISOString();
 
-app.use(express.json({ limit: '12mb' }));
-
-// Lightweight health check endpoint for container readiness probes & restart diagnostics
+// Lightweight health check endpoint for container readiness probes & restart diagnostics (stays public)
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
@@ -55,183 +54,12 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-// Health & Gemini availability check (never exposes secrets)
-app.get('/api/woli-ai/status', (_req, res) => {
-  const ai = getGeminiClient();
-  res.json({
-    configured: Boolean(ai),
-    model: GEMINI_AGENT_MODEL,
-    capabilities: [
-      'multi_step_agent',
-      'function_calling',
-      'workspace_awareness',
-      'multilingual',
-      'audio_transcription',
-    ],
-  });
-});
+// Protected WOLI AI endpoints (status stays public; agent/chat/transcribe enforce access code, rate limits, and size caps)
+app.use('/api/woli-ai', createWoliAiRouter());
 
-// Primary Gemini 4 Multi-Step Agent Turn Endpoint
-app.post('/api/woli-ai/agent', async (req, res) => {
-  try {
-    const { contents, message, history = [], workspaceSnapshot, thinkingMode = 'balanced' } = req.body || {};
-
-    const ai = getGeminiClient();
-    if (!ai) {
-      return res.status(503).json({
-        error: 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in AI Studio Secrets to enable the Gemini 4 WOLI AI Agent.',
-        code: 'MISSING_API_KEY',
-      });
-    }
-
-    // Build contents array either from explicit multi-step `contents` (preserves thoughtSignature + functionResponse)
-    // or from simple `message` + `history`
-    let normalizedContents: any[] = [];
-    if (Array.isArray(contents) && contents.length > 0) {
-      normalizedContents = contents;
-    } else if (typeof message === 'string' && message.trim()) {
-      for (const h of history) {
-        if (!h || typeof h.content !== 'string' || !h.content.trim()) continue;
-        const role = h.role === 'user' ? 'user' : 'model';
-        if (normalizedContents.length === 0 && role !== 'user') continue;
-        const prev = normalizedContents[normalizedContents.length - 1];
-        if (prev && prev.role === role) {
-          prev.parts.push({ text: h.content });
-        } else {
-          normalizedContents.push({ role, parts: [{ text: h.content }] });
-        }
-      }
-
-      const last = normalizedContents[normalizedContents.length - 1];
-      if (last && last.role === 'user') {
-        last.parts.push({ text: message.trim() });
-      } else {
-        normalizedContents.push({ role: 'user', parts: [{ text: message.trim() }] });
-      }
-    } else {
-      return res.status(400).json({ error: 'Either contents or message is required.' });
-    }
-
-    const result = await executeGeminiAgentTurn(ai, {
-      contents: normalizedContents,
-      workspaceSnapshot,
-      thinkingMode,
-    });
-
-    return res.json({
-      success: true,
-      ...result,
-    });
-  } catch (err: any) {
-    console.error('[WOLI AI Agent] Gemini API error:', err);
-    const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
-    return res.status(status).json({
-      error: err?.message || 'Gemini API request failed. Please try again.',
-      code: err?.code || 'GEMINI_API_ERROR',
-    });
-  }
-});
-
-// Backward-compatible single-turn chat endpoint powered by Gemini 4
-app.post('/api/woli-ai/chat', async (req, res) => {
-  try {
-    const { message, history = [], context = {}, thinkingMode = 'fast' } = req.body || {};
-    if (!message || typeof message !== 'string') {
-      return res.status(400).json({ error: 'Message is required' });
-    }
-
-    const ai = getGeminiClient();
-    if (!ai) {
-      return res.status(503).json({
-        error: 'GEMINI_API_KEY is not configured on the server.',
-        code: 'MISSING_API_KEY',
-      });
-    }
-
-    const contents: any[] = [];
-    for (const msg of history) {
-      if (!msg?.content) continue;
-      const role = msg.role === 'user' ? 'user' : 'model';
-      if (contents.length === 0 && role !== 'user') continue;
-      const prev = contents[contents.length - 1];
-      if (prev && prev.role === role) {
-        prev.parts.push({ text: msg.content });
-      } else {
-        contents.push({ role, parts: [{ text: msg.content }] });
-      }
-    }
-    const last = contents[contents.length - 1];
-    if (last && last.role === 'user') {
-      last.parts.push({ text: message });
-    } else {
-      contents.push({ role: 'user', parts: [{ text: message }] });
-    }
-
-    const result = await executeGeminiAgentTurn(ai, {
-      contents,
-      workspaceSnapshot: context,
-      thinkingMode,
-    });
-
-    return res.json({
-      success: true,
-      model: result.model,
-      text: result.text,
-      toolCalls: result.toolCalls,
-      modelContent: result.modelContent,
-    });
-  } catch (err: any) {
-    console.error('[WOLI AI Chat] Gemini API error:', err);
-    const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
-    return res.status(status).json({
-      error: err?.message || 'Gemini processing error',
-      code: 'GEMINI_API_ERROR',
-    });
-  }
-});
-
-// WOLI AI Audio Transcription Endpoint (powered by Gemini 4 multimodal audio understanding)
-app.post('/api/woli-ai/transcribe', async (req, res) => {
-  try {
-    const { audioBase64, mimeType = 'audio/webm' } = req.body || {};
-    if (!audioBase64 || typeof audioBase64 !== 'string') {
-      return res.status(400).json({ error: 'audioBase64 is required' });
-    }
-
-    const ai = getGeminiClient();
-    if (!ai) {
-      return res.status(503).json({ error: 'GEMINI_API_KEY is not configured for audio transcription.' });
-    }
-
-    const response = await callGeminiWithRetry(() =>
-      ai.models.generateContent({
-        model: GEMINI_AGENT_MODEL,
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                inlineData: {
-                  mimeType,
-                  data: audioBase64,
-                },
-              },
-              {
-                text: 'Accurately transcribe the spoken voice in this audio clip. The speaker may speak English, Hindi (हिन्दी), or Hinglish. Output ONLY the verbatim transcribed text without commentary, quotes, or markdown formatting.',
-              },
-            ],
-          },
-        ],
-      })
-    );
-
-    const transcript = response.text?.trim() || '';
-    return res.json({ success: true, transcript });
-  } catch (err: any) {
-    console.warn('[WOLI AI] Audio transcribe error:', err);
-    return res.status(500).json({ error: err?.message || 'Audio transcription failed' });
-  }
-});
+// Default 1 MB JSON body limit for any remaining routes
+app.use(express.json({ limit: MAX_JSON_BODY_LIMIT }));
+app.use(payloadTooLargeErrorHandler);
 
 // Setup Vite middleware in dev or static files in production
 async function startServer() {

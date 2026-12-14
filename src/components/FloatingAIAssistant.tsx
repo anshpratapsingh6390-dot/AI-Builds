@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useWoliAI } from '../context/WoliAIContext';
 import { AIComposer, AILiveProgress, AIMessageBubble } from './WoliAIChatComponents';
+import { WoliAIAccessGate } from './WoliAIAccessGate';
 
 interface FloatingAIAssistantProps {
   onOpenFullView?: () => void;
@@ -44,6 +45,9 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({ onOpen
     setSidePanelOpen,
     currentView,
     geminiStatus,
+    hasAccessCode,
+    accessCodePrompt,
+    saveAccessCode,
     contextualSuggestions,
     sendMessage,
     stopGeneration,
@@ -134,33 +138,35 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({ onOpen
         </div>
       </div>
 
-      {/* Missing API Key Banner if unconfigured */}
-      {geminiStatus.checked && !geminiStatus.configured && (
-        <div className="mx-3 mt-2.5 px-3 py-2 rounded-control bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2 shrink-0">
+      {/* Disabled Deployment Banner */}
+      {geminiStatus.checked && !geminiStatus.enabled && hasAccessCode && (
+        <div className="mx-3 mt-2.5 px-3 py-2 rounded-control bg-amber-950 border border-amber-400/30 text-amber-300 text-xs flex items-center gap-2 shrink-0">
           <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-          <span>Assistant is offline until GEMINI_API_KEY is configured.</span>
+          <span>AI is turned off on this deployment</span>
         </div>
       )}
 
       {/* Context-Aware Quick Action Bar */}
-      <div className="px-3 py-2 border-b border-line bg-canvas/40 shrink-0">
-        <div className="text-xs font-medium text-ink-soft mb-1.5">
-          Suggestions for {activeViewName}
+      {(!geminiStatus.requiresCode || hasAccessCode) && (
+        <div className="px-3 py-2 border-b border-line bg-canvas/40 shrink-0">
+          <div className="text-xs font-medium text-ink-soft mb-1.5">
+            Suggestions for {activeViewName}
+          </div>
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+            {contextualSuggestions.slice(0, 3).map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                disabled={isProcessing}
+                onClick={() => sendMessage(prompt)}
+                className="text-[11px] px-2.5 py-1 rounded-lg bg-neutral-900 hover:bg-brand-950/60 hover:border-brand-500/40 text-neutral-300 hover:text-brand-200 border border-neutral-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                {prompt.length > 42 ? `${prompt.slice(0, 42)}…` : prompt}
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-          {contextualSuggestions.slice(0, 3).map((prompt) => (
-            <button
-              key={prompt}
-              type="button"
-              disabled={isProcessing}
-              onClick={() => sendMessage(prompt)}
-              className="text-[11px] px-2.5 py-1 rounded-lg bg-neutral-900 hover:bg-brand-950/60 hover:border-brand-500/40 text-neutral-300 hover:text-brand-200 border border-neutral-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-            >
-              {prompt.length > 42 ? `${prompt.slice(0, 42)}…` : prompt}
-            </button>
-          ))}
-        </div>
-      </div>
+      )}
 
       {/* Messages List */}
       <div ref={messagesContainerRef} className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
@@ -179,18 +185,27 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({ onOpen
         {isProcessing && <AILiveProgress steps={activeSteps} compact />}
       </div>
 
-      {/* Isolated Zero-Lag Composer */}
+      {/* Access Code Prompt or Isolated Zero-Lag Composer */}
       <div className="p-3 bg-neutral-950/80 border-t border-neutral-800 shrink-0">
-        <AIComposer
-          compact
-          isProcessing={isProcessing}
-          speechLang={speechLang}
-          thinkingMode={thinkingMode}
-          onThinkingModeChange={setThinkingMode}
-          onSend={sendMessage}
-          onStop={stopGeneration}
-          placeholder={`Ask WOLI AI about ${activeViewName}...`}
-        />
+        {geminiStatus.requiresCode && !hasAccessCode ? (
+          <WoliAIAccessGate
+            compact
+            promptMessage={accessCodePrompt}
+            aiDisabled={geminiStatus.checked && !geminiStatus.enabled}
+            onSaveCode={saveAccessCode}
+          />
+        ) : (
+          <AIComposer
+            compact
+            isProcessing={isProcessing}
+            speechLang={speechLang}
+            thinkingMode={thinkingMode}
+            onThinkingModeChange={setThinkingMode}
+            onSend={sendMessage}
+            onStop={stopGeneration}
+            placeholder={`Ask WOLI AI about ${activeViewName}...`}
+          />
+        )}
       </div>
     </aside>
   );

@@ -37,6 +37,11 @@ import {
   calculateHabitStreak,
   calculatePeriodWorkingTime,
 } from '../utils/rules';
+import {
+  clearStoredAiAccessCode,
+  ENTER_ACCESS_CODE_MESSAGE,
+  getAiAuthHeaders,
+} from '../utils/woliAiAccess';
 
 export interface WoliAIContext {
   todayDate: string;
@@ -102,6 +107,7 @@ export interface WoliAIExecutionResult {
   agentSteps?: AIAgentStep[];
   modelUsed?: string;
   isError?: boolean;
+  authError?: boolean;
   retryPrompt?: string;
   contextUpdates?: {
     lastReferencedBlockId?: string;
@@ -2360,6 +2366,7 @@ export interface AgentTurnOptions {
   signal?: AbortSignal;
   maxSteps?: number;
   fetchImpl?: typeof fetch;
+  accessCode?: string;
   onStepUpdate?: (steps: AIAgentStep[]) => void;
 }
 
@@ -2388,6 +2395,7 @@ export async function runWoliAgentTurn(
     signal,
     maxSteps = 5,
     fetchImpl = fetch,
+    accessCode,
     onStepUpdate,
   } = options;
 
@@ -2435,7 +2443,10 @@ export async function runWoliAgentTurn(
     try {
       res = await fetchImpl('/api/woli-ai/agent', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAiAuthHeaders(accessCode),
+        },
         signal,
         body: JSON.stringify({
           contents,
@@ -2462,12 +2473,28 @@ export async function runWoliAgentTurn(
     }
 
     const payload = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      clearStoredAiAccessCode('unauthorized');
+      return {
+        reply: ENTER_ACCESS_CODE_MESSAGE,
+        actionsExecuted: allActions,
+        agentSteps: steps,
+        isError: true,
+        authError: true,
+      };
+    }
+
     if (!res.ok || payload.error) {
+      const retryAfter = res.headers?.get?.('Retry-After');
       const errMsg =
         payload.error ||
         (res.status === 503
-          ? 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in AI Studio Secrets to activate WOLI AI.'
-          : `Gemini API returned HTTP ${res.status}. Please try again.`);
+          ? 'AI is turned off on this deployment'
+          : res.status === 429
+            ? `Too many AI requests. Please wait${retryAfter ? ` ${retryAfter} seconds` : ''} and try again.`
+            : res.status === 413
+              ? 'Message or workspace data is too large for a single AI request.'
+              : `AI request returned HTTP ${res.status}. Please try again.`);
       return {
         reply: errMsg,
         actionsExecuted: allActions,

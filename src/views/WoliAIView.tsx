@@ -12,6 +12,7 @@ import {
 import { useLifeOS } from '../context/LifeOSContext';
 import { useWoliAI } from '../context/WoliAIContext';
 import { AIComposer, AILiveProgress, AIMessageBubble } from '../components/WoliAIChatComponents';
+import { WoliAIAccessGate } from '../components/WoliAIAccessGate';
 import { formatDuration, getTodayDateString } from '../utils/dateUtils';
 import { calculateCreditedWorkingTime } from '../utils/rules';
 
@@ -30,6 +31,9 @@ export const WoliAIView: React.FC<WoliAIViewProps> = ({ onNavigate }) => {
     speechLang,
     setSpeechLang,
     geminiStatus,
+    hasAccessCode,
+    accessCodePrompt,
+    saveAccessCode,
     contextualSuggestions,
     sendMessage,
     stopGeneration,
@@ -184,13 +188,11 @@ export const WoliAIView: React.FC<WoliAIViewProps> = ({ onNavigate }) => {
         </button>
       </div>
 
-      {/* Missing API Key Notice if detected */}
-      {geminiStatus.checked && !geminiStatus.configured && (
-        <div className="px-4 py-2.5 rounded-control bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2 shrink-0">
+      {/* Disabled Deployment Notice if detected */}
+      {geminiStatus.checked && !geminiStatus.enabled && hasAccessCode && (
+        <div className="px-4 py-2.5 rounded-control bg-amber-950 border border-amber-400/30 text-amber-300 text-xs flex items-center gap-2 shrink-0">
           <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
-          <span>
-            Assistant is offline because <code>GEMINI_API_KEY</code> is not configured on the server.
-          </span>
+          <span>AI is turned off on this deployment</span>
         </div>
       )}
 
@@ -211,7 +213,7 @@ export const WoliAIView: React.FC<WoliAIViewProps> = ({ onNavigate }) => {
         ))}
 
         {/* Contextual Starter Prompt Grid on Fresh Chat */}
-        {showStarterPrompts && (
+        {showStarterPrompts && (!geminiStatus.requiresCode || hasAccessCode) && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 max-w-2xl">
             {contextualSuggestions.map((prompt) => (
               <button
@@ -230,17 +232,25 @@ export const WoliAIView: React.FC<WoliAIViewProps> = ({ onNavigate }) => {
         {isProcessing && <AILiveProgress steps={activeSteps} />}
       </div>
 
-      {/* Isolated Zero-Lag Composer */}
+      {/* Access Code Gate or Isolated Zero-Lag Composer */}
       <div className="shrink-0">
-        <AIComposer
-          isProcessing={isProcessing}
-          speechLang={speechLang}
-          thinkingMode={thinkingMode}
-          onThinkingModeChange={setThinkingMode}
-          onSend={sendMessage}
-          onStop={stopGeneration}
-          placeholder='Ask Assistant to plan your day, move tasks, or check your progress... (Enter to send)'
-        />
+        {geminiStatus.requiresCode && !hasAccessCode ? (
+          <WoliAIAccessGate
+            promptMessage={accessCodePrompt}
+            aiDisabled={geminiStatus.checked && !geminiStatus.enabled}
+            onSaveCode={saveAccessCode}
+          />
+        ) : (
+          <AIComposer
+            isProcessing={isProcessing}
+            speechLang={speechLang}
+            thinkingMode={thinkingMode}
+            onThinkingModeChange={setThinkingMode}
+            onSend={sendMessage}
+            onStop={stopGeneration}
+            placeholder='Ask Assistant to plan your day, move tasks, or check your progress... (Enter to send)'
+          />
+        )}
       </div>
     </div>
   );
